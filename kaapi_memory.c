@@ -864,19 +864,6 @@ static int kaapi_memory_cache_evict(
   {
     int cnt = 0;
     do {
-      size = kaapi_memory_cache_evict_fromlist(device, cache, size, &cache->rw);
-      if (size >0)
-      {
-        ++cnt;
-        kaapi_offload_poll_devices();
-      }
-    } while ((size >0) && (cnt <2));
-  }
-
-  if (size >0)
-  {
-    int cnt = 0;
-    do {
       size = kaapi_memory_cache_evict_fromlist(device, cache, size, &cache->ro);
       if (size >0)
       {
@@ -884,6 +871,19 @@ static int kaapi_memory_cache_evict(
         kaapi_offload_poll_devices();
       }
     } while ((size >0) && (cnt <32));
+  }
+
+  if (size >0)
+  {
+    int cnt = 0;
+    do {
+      size = kaapi_memory_cache_evict_fromlist(device, cache, size, &cache->rw);
+      if (size >0)
+      {
+        ++cnt;
+        kaapi_offload_poll_devices();
+      }
+    } while ((size >0) && (cnt <2));
   }
 
 
