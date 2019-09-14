@@ -1601,14 +1601,27 @@ reload:
   }
 #endif
 
-#if 0
-#if 0 // for DGX1
-// TOPO DGX1
+#if 0 // with topology
+#if 1 // for DGX1 or DGX1-MAXQ
+// TOPO DGX1 or DGX1-MAXQ
 /* 4 levels of affinity. LID=0 == CPU, so shift value +1*/
 #define HLEVEL_AFFINITY 4
 #define BIT(x) (1<<(1+(x)))
-static int affinity[9][HLEVEL_AFFINITY] = {
-  { 0, ~0,         0,             0,                   0},
+  /* DGX1 */
+static int affinity[9][4] = {
+  { 0, ~0,            0,                   0},
+  { 0, BIT(1)|BIT(2), BIT(3)|BIT(4), BIT(5)|BIT(6)|BIT(7)},
+  { 1, BIT(0)|BIT(3), BIT(2)|BIT(5), BIT(4)|BIT(6)|BIT(7)},
+  { 2, BIT(0)|BIT(6), BIT(1)|BIT(3), BIT(4)|BIT(5)|BIT(7)},
+  { 3, BIT(1)|BIT(7), BIT(0)|BIT(2), BIT(4)|BIT(5)|BIT(6)},
+  { 4, BIT(5)|BIT(6), BIT(0)|BIT(7), BIT(1)|BIT(2)|BIT(3)},
+  { 5, BIT(4)|BIT(7), BIT(1)|BIT(6), BIT(0)|BIT(2)|BIT(3)},
+  { 6, BIT(2)|BIT(4), BIT(5)|BIT(7), BIT(0)|BIT(1)|BIT(3)},
+  { 7, BIT(3)|BIT(5), BIT(4)|BIT(6), BIT(0)|BIT(1)|BIT(2)}
+};
+  /* DGX1-MQ 
+static int affinity[9][4] = {
+  { 0, ~0,         0,                   0},
   { 0, BIT(3)|BIT(4), BIT(1)|BIT(2), BIT(5)|BIT(6)|BIT(7)},
   { 1, BIT(2)|BIT(5), BIT(0)|BIT(3), BIT(4)|BIT(6)|BIT(7)},
   { 2, BIT(1)|BIT(3), BIT(0)|BIT(6), BIT(4)|BIT(5)|BIT(7)},
@@ -1618,7 +1631,7 @@ static int affinity[9][HLEVEL_AFFINITY] = {
   { 6, BIT(5)|BIT(7), BIT(2)|BIT(4), BIT(0)|BIT(1)|BIT(3)},
   { 7, BIT(4)|BIT(6), BIT(3)|BIT(5), BIT(0)|BIT(1)|BIT(2)}
 };
-
+*/
 #else // for BLAISE
 
 // TOPO BLAISE
