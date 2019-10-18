@@ -470,7 +470,7 @@ install:
 		  echo "XKBlas - Static library libxklas.a installed in ${PREFIX}/lib"; \
         	fi;\
 	        if test -e libxkblas.so -a -e libkaapi.so ; then \
-	  	  cp -f ${TARGET_PLUGIN} a libkaapi.so libxkblas.so libxkblas_blaswrapper.so ${PREFIX}/lib; \
+	  	  cp -f ${TARGET_PLUGIN} libkaapi.so libxkblas.so libxkblas_blaswrapper.so ${PREFIX}/lib; \
 		  echo "XKBlas - Dynamic libraries libkaapi.so libxklas.so libxkblas_blaswrapper.so installed in ${PREFIX}/lib"; \
  		fi;\
  		if test -e testing_z; then \
