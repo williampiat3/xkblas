@@ -825,19 +825,21 @@ printf("Xblas_init: do it\n");
 
   if (getenv("XKBLAS_NCUDA_STREAMS"))
   {
-    printf("[XKBlas] deprecated 'XKBLAS_NCUDA_STREAMS', use 'XKBLAS_NSTREAMS'\n");
+    if (!getenv("XKBLAS_NSTREAMS"))
+      printf("[XKBlas] deprecated 'XKBLAS_NCUDA_STREAMS' use 'XKBLAS_NSTREAMS'\n");
     setenv("KAAPI_CUDA_KERNEL_STREAM_NUMS",getenv("XKBLAS_NCUDA_STREAMS"),1);
   } 
   if (getenv("XKBLAS_NSTREAMS"))
   {
     if (getenv("XKBLAS_NCUDA_STREAMS"))
-      printf("[XKBlas] deprecated 'XKBLAS_NCUDA_STREAMS' also defined use 'XKBLAS_NSTREAMS'\n");
+      printf("[XKBlas] deprecated 'XKBLAS_NCUDA_STREAMS' also defined, use 'XKBLAS_NSTREAMS'\n");
     setenv("KAAPI_CUDA_KERNEL_STREAM_NUMS",getenv("XKBLAS_NSTREAMS"),1);
   }
 
   if (getenv("XKBLAS_NKERNELS_PER_STREAM"))
   {
-    printf("[XKBlas] deprecated 'XKBLAS_NKERNELS_PER_STREAM', use 'XKBLAS_NKERNELS'\n");
+    if (!getenv("XKBLAS_NKERNELS"))
+      printf("[XKBlas] deprecated 'XKBLAS_NKERNELS_PER_STREAM' use 'XKBLAS_NKERNELS'\n");
     setenv("KAAPI_CUDA_KERNEL_PER_STREAM",getenv("XKBLAS_NKERNELS_PER_STREAM"),1);
   }
   if (getenv("XKBLAS_NKERNELS"))
@@ -1321,7 +1323,8 @@ int xkblas_auto_map(
         {
            if (ngpu / g * g == ngpu) break;
         }
-        if ((g==0) || (g*g != ngpu)) { Gm = ngpu; Gn = 1; }
+	if (g==0) { Gm = ngpu; Gn = 1; }
+	else { Gm = g; Gn = ngpu/g; }
       }
       //printf("Block2D cyclic: Blkm: %i, Blkn: %i, Gm: %i, Gn: %i\n", Blkm, Blkn, Gm, Gn);
       xkblas_map_2Dblock_cyclic(

@@ -750,7 +750,9 @@ static size_t kaapi_memory_cache_evict_fromlist(
   kaapi_cache_entry_t* curr = list->end;
   kaapi_cache_entry_t* pcurr;
 
-  while ((curr != 0) && (size >0))
+  size_t size2 = 2*size;
+
+  while ((curr != 0) && (size2 >0))
   {
     pcurr = curr->prev;
     if (kaapi_memory_replica_is_notpinned(curr->mdi, lid)
@@ -783,8 +785,8 @@ static size_t kaapi_memory_cache_evict_fromlist(
       curr->mdi->replicas[lid]->ptr = kaapi_make_nullpointer(cache->asid);
       curr->mdi->replicas[lid]->cachelist = 0;
       curr->mdi->replicas[lid]->cacheentry = 0;
-      if (size < size_view) size = 0;
-      else size -= size_view;
+      if (size2 < size_view) size2 = 0;
+      else size2 -= size_view;
 
       kaapi_assert_debug( cache->size_used >= size_view );
       cache->size_used -= size_view;
@@ -797,12 +799,12 @@ static size_t kaapi_memory_cache_evict_fromlist(
       curr->prev = 0;
       curr->next = cache->freelist;
       cache->freelist = curr;
-      if (size ==0) return 0;
     }
 
     curr = pcurr;
   }
-  return size;
+  if (size2 <= size) return 0;
+  return size2-size;
 }
 
 
@@ -1501,6 +1503,7 @@ static int _kaapi_dsm_allocate_replica(
     kdr->ptr = kaapi_memory_alloc( asid, size );
     while (kaapi_pointer_isnull( kdr->ptr ))// && (++retry_cnt <32))
     {
+printf("Evict: %i\n", lid );
       int err = kaapi_memory_cache_evict(dsm->nodes[lid]->device, dsm->nodes[lid]->cache, size);
       if (err == 0)
         kdr->ptr = kaapi_memory_alloc( asid, size );
@@ -1601,14 +1604,14 @@ reload:
   }
 #endif
 
-#if 0
-#if 0 // for DGX1
-// TOPO DGX1
+#if 1
+#if 1 // for DGX1 or DGX1-MAXQ
+// TOPO DGX1 or DGX1-MAXQ
 /* 4 levels of affinity. LID=0 == CPU, so shift value +1*/
 #define HLEVEL_AFFINITY 4
 #define BIT(x) (1<<(1+(x)))
-static int affinity[9][HLEVEL_AFFINITY] = {
-  { 0, ~0,         0,             0,                   0},
+static int affinity[9][4] = {
+  { 0, ~0,         0,                   0},
   { 0, BIT(3)|BIT(4), BIT(1)|BIT(2), BIT(5)|BIT(6)|BIT(7)},
   { 1, BIT(2)|BIT(5), BIT(0)|BIT(3), BIT(4)|BIT(6)|BIT(7)},
   { 2, BIT(1)|BIT(3), BIT(0)|BIT(6), BIT(4)|BIT(5)|BIT(7)},
@@ -1618,9 +1621,7 @@ static int affinity[9][HLEVEL_AFFINITY] = {
   { 6, BIT(5)|BIT(7), BIT(2)|BIT(4), BIT(0)|BIT(1)|BIT(3)},
   { 7, BIT(4)|BIT(6), BIT(3)|BIT(5), BIT(0)|BIT(1)|BIT(2)}
 };
-
 #else // for BLAISE
-
 // TOPO BLAISE
 /* 3 levels of affinity. LID=0 == CPU, so shift value +1*/
 #define BIT(x) (1<<(1+(x)))
@@ -2078,11 +2079,8 @@ int kaapi_memory_group_wait( kaapi_memgroup_t* grp )
   while (1)
   {
     int counter = 1000;
-    while (--counter)
-    {
       if (KAAPI_ATOMIC_READ(&grp->counter) == 0) return 0;
       usleep(d);
-    }
     d *= 2;
     if (d > 1000) d = 1000;
   }
@@ -2108,3 +2106,4 @@ int kaapi_memory_group_destroy( kaapi_memgroup_t* grp )
 #endif
   return 0;
 }
+
