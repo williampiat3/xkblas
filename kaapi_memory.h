@@ -104,13 +104,20 @@ static inline uint16_t kaapi_memory_asid_get_lid( kaapi_address_space_id_t kasid
 /* static limitation of the current implementation */
 #define KAAPI_MEMORY_MAX_NODES 16
 
-/* callback on replica */
+/* callback for replica
+   By default one callback is stored in the replica data structure. Further callbacks may
+   have to be dynamically allocated and link together.
+*/
 typedef struct kaapi_data_replica_cbk {
     struct kaapi_io_cbk            iocbk;      /* called on completion of async comm */
     struct kaapi_data_replica_cbk* next;       /* chained if required */
 } kaapi_data_replica_cbk_t;
 
-/* one replica */
+/* one replica
+   - pinned is a counter that allows 255 reservations of the data before allowing it
+   to be evicted from the device memory.
+   Each replicat is part of LRU cache with respect to the device.
+*/
 typedef struct kaapi_data_replica {
     kaapi_atomic8_t          pinned;  /* counter: cannot be evicted if>0 */
     kaapi_pointer_t          ptr;
@@ -129,10 +136,12 @@ typedef struct kaapi_data_replica {
 */
 typedef struct kaapi_metadata_info {
     kaapi_data_replica_t*   replicas[KAAPI_MEMORY_MAX_NODES];
-    kaapi_atomic64_t        alloc
+    kaapi_atomic64_t        alloc;
     kaapi_atomic64_t        valid;
     kaapi_atomic64_t        xfer;
+#if defined(KAAPI_DEBUG)
     const char*             debug_info;
+#endif
 } kaapi_metadata_info_t;
 
 

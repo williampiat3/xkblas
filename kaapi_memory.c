@@ -57,7 +57,6 @@ struct kaapi_dsm_node {
   kaapi_memory_cache_t*  cache;
 };
 
-
 /*
 */
 kaapi_dsm_t kaapi_the_dsm;
@@ -225,7 +224,7 @@ static inline void kaapi_memory_replica_mark_pinned(
   int val = 
 #endif
     KAAPI_ATOMIC_INCR(&mdi->replicas[lid]->pinned);
-  kaapi_assert_debug( val <= 127 );
+  kaapi_assert_debug( val <= 127 ); /* only debug because */
 }
 
 static inline void kaapi_memory_replica_unmark_pinned(
@@ -240,7 +239,7 @@ static inline void kaapi_memory_replica_unmark_pinned(
 #endif
     KAAPI_ATOMIC_DECR(&mdi->replicas[lid]->pinned);
 #if KAAPI_DEBUG
-   kaapi_assert( (lid!=0) || (value >0) );
+   kaapi_assert( ((lid!=0)&&(value >=0)) || (value >0) );
 #endif
 }
 
@@ -1391,7 +1390,9 @@ abort();
   }
   else
     mdi = KAAPI_HASHENTRIES_GET(entry, kaapi_metadata_info_t*);
+#if defined(KAAPI_DEBUG)
   mdi->debug_info = strdup(name);
+#endif
   return 0;
 }
 
@@ -1656,7 +1657,7 @@ reload:
     {
       kaapi_memory_replica_mark_pinned(mdi, lid0);
       int cnt = KAAPI_ATOMIC_READ(&mdi->replicas[lid0]->pinned);
-      kaapi_assert_debug( cnt >1 );
+      kaapi_assert_debug( cnt >=1 );
     }
     return lid0;
   }
@@ -1713,7 +1714,8 @@ redo1:
         goto redo1; // next valid at same level ?
       }
       kaapi_assert_debug(lid_valid < KAAPI_MEMORY_MAX_NODES);
-      //printf("*** Return from level: %i\n", i);
+      kaapi_assert_debug(!kaapi_memory_replica_is_valid(mdi, lid_valid));
+
       return lid_valid;
     }
   }
@@ -1749,6 +1751,7 @@ redo:
     goto redo;
   }
   kaapi_assert_debug(lid_valid < KAAPI_MEMORY_MAX_NODES);
+  kaapi_assert_debug(!kaapi_memory_replica_is_valid(mdi, lid_valid));
   return lid_valid;
 #endif
 }
@@ -1776,12 +1779,11 @@ static void callback_activate_replica_on_receive_cbk(
   /* mark data received : unpinned source data and set validity */
   kaapi_memory_replica_set_valid(mdi, lid);
   kaapi_memory_replica_unset_xfer(mdi, lid);
-  kaapi_memory_replica_unmark_pinned( mdi, lid_valid );
 #if KAAPI_DEBUG
   KAAPI_ATOMIC_INCR(&received_xfer);
 #endif
 
-  /* activate cbk */
+  /* activate cbk and unpin memory once per callback (see fetch_on) */
   kaapi_data_replica_cbk_t* drc0 = &mdi->replicas[lid]->cbk;
   kaapi_data_replica_cbk_t* drc = drc0;
 
@@ -1793,6 +1795,7 @@ static void callback_activate_replica_on_receive_cbk(
       );
       drc->iocbk.fnc = 0;
     }
+    kaapi_memory_replica_unmark_pinned( mdi, lid_valid );
     kaapi_data_replica_cbk_t* drcn = drc->next;
     drc->next = 0;
     if (drc != drc0) free(drc);
@@ -1825,32 +1828,31 @@ static int kaapi_dsm_fetch_on(
   if (kaapi_memory_replica_is_valid(mdi, lid)) return EINVAL;
 
   /* get a valid replica with good locality. Note that on return, the replicas[lid_valid]
-     is pinned until call back callback_activate_replica_on_receive_cbk is called
-     (due to flag 1 in the call).
+     is pinned (counter incremented) until call back callback_activate_replica_on_receive_cbk
+     is called (due to flag value =1 in the call).
   */
   uint16_t lid_valid = _kaapi_get_valid_lid(mdi, asid, 1);
 
-  /* chain callbacks together
-     TODO: better usage of the memory in order to avoid malloc here.
+  /* chain callbacks together.
+     TODO: avoid memory allocation here ?
+     Note that here the mdi->data 'pinned' is incremented once per callback
+     (it is incremented in _kaapi_get_valid_lid each time it returns a valid lid)
   */
-  if (cbk !=0)
+  kaapi_data_replica_cbk_t* drc;
+  kaapi_data_replica_t* r = mdi->replicas[lid];
+  if (r->cbk.iocbk.fnc == 0)
+    drc = &r->cbk;
+  else
+    drc = malloc(sizeof(kaapi_data_replica_cbk_t));
+  drc->iocbk.fnc = cbk;
+  drc->iocbk.arg[0] = arg0;
+  drc->iocbk.arg[1] = arg1;
+  drc->iocbk.arg[2] = arg2;
+  drc->next = 0;
+  if (drc != &r->cbk)
   {
-    kaapi_data_replica_cbk_t* drc;
-    kaapi_data_replica_t* r = mdi->replicas[lid];
-    if (r->cbk.iocbk.fnc == 0)
-      drc = &r->cbk;
-    else
-      drc = malloc(sizeof(kaapi_data_replica_cbk_t));
-    drc->iocbk.fnc = cbk;
-    drc->iocbk.arg[0] = arg0;
-    drc->iocbk.arg[1] = arg1;
-    drc->iocbk.arg[2] = arg2;
-    drc->next = 0;
-    if (drc != &r->cbk)
-    {
-      drc->next = r->cbk.next;
-      r->cbk.next = drc;
-    }
+    drc->next = r->cbk.next;
+    r->cbk.next = drc;
   }
 
   /* chaining just above is not protected against concurrent access because only
@@ -1858,10 +1860,11 @@ static int kaapi_dsm_fetch_on(
   */
   if (kaapi_memory_replica_is_xfer(mdi, lid))
   {
-    /* callback was link; nothing else to do */
+    /* callback was linked; nothing else to do */
     return EINPROGRESS;
   }
 
+  /* emit the communication between lid_valid to lid */
   kaapi_data_replica_t* src_replica = mdi->replicas[lid_valid];
   kaapi_data_replica_t* dest_replica = mdi->replicas[lid];
   kaapi_assert_debug( src_replica->ptr.ptr != 0 );
@@ -1968,10 +1971,11 @@ int kaapi_dsm_release_data(
 
   kaapi_assert( a->mdi == mdi );
   kaapi_memory_replica_unmark_pinned( mdi, lid );
-if (lid ==0)
-{
-      kaapi_assert_debug( KAAPI_ATOMIC_READ(&mdi->replicas[0]->pinned) >1 );
-}
+
+  if (lid ==0)
+  {
+    kaapi_assert_debug( KAAPI_ATOMIC_READ(&mdi->replicas[0]->pinned) >1 );
+  }
 
   /* here is m == write and a->next ==0 => back to the host memory ? */
   return 0;
