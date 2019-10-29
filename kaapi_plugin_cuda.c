@@ -173,6 +173,41 @@ typedef struct {
   size_t counter[CUDA_MAX_COUNTERS];
 } kaapi_device_cuda_t;
 
+#if KAAPI_CUDA_USE_NVLINK_TOPO
+static int* cuda_perf_topo = 0;
+static void _kaapi_get_gpu_topo()
+{
+  CUdevice cu_device1, cu_device2;
+  CUresult res;
+  int min_perfRank = 0;
+  cuda_perf_topo = (int*)malloc(sizeof(int)*deviceCount*deviceCount);
+
+  // Enumerates Device <-> Device links and store perfRank
+  for (int device1 = 0; device1 < deviceCount; device1++)
+  {
+    res = cuDeviceGet(&cu_device1[device1], device1);
+    for (int device2 = 0; device2 < deviceCount; device2++)
+    {
+      if (device1 == device2) continue;
+      res = cuDeviceGet(&cu_device2[device2], device2);
+
+      int perfRank = 0;
+      int accessSupported = 0;
+
+      checkCudaErrors(
+        cuDeviceGetP2PAttribute(&accessSupported, CU_DEVICE_P2P_ATTRIBUTE_ACCESS_SUPPORTED,
+          cu_device1[device1], cu_device2[device2]));
+      checkCudaErrors(
+        cuDeviceGetP2PAttribute(&perfRank, CU_DEVICE_P2P_ATTRIBUTE_PERFORMANCE_RANK,
+          cu_device1[device1], cu_device2[device2]));
+      if (perfRank > min_perfRank)
+        min_perfRank = perfRank;
+      if (accessSupported)
+        cuda_perf_topo[device1*deviceCount+device2] = perfRank;
+    }
+  }
+}
+#endif
 
 /* IO stream with specific field for CUDA
    If event is configured on, then one event is insert just after each asynchronous
@@ -276,7 +311,6 @@ static inline bool kaapi_cuda_check_address(uintptr_t ptr)
   CUresult res;
   CUdeviceptr pbase;
   size_t size;
-  
   res = cuMemGetAddressRange( &pbase, &size, (CUdeviceptr)ptr );
   CudaCheckError(res);
   
@@ -285,7 +319,6 @@ static inline bool kaapi_cuda_check_address(uintptr_t ptr)
   
   return true;
 }
-
 
 
 #if KAAPI_CUDA_CACHE
