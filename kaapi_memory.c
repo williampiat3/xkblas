@@ -117,6 +117,16 @@ static inline void kaapi_memory_replica_unset_allocated(
 }
 
 
+static inline bool kaapi_memory_replica_is_valid_on(
+    kaapi_metadata_info_t*   mdi,
+    uint16_t lid
+)
+{
+  kaapi_assert_debug(mdi != 0);
+  kaapi_assert_debug(lid < KAAPI_MEMORY_MAX_NODES);
+  return  ((KAAPI_ATOMIC_READ(&mdi->valid) & (uint64_t)(1UL<<lid)) !=0);
+}
+
 static inline bool kaapi_memory_replica_is_valid_excepton(
     kaapi_metadata_info_t*   mdi,
     uint16_t lid
@@ -809,6 +819,47 @@ static size_t kaapi_memory_cache_evict_fromlist(
 
 
 
+/* display basic stats about cache
+*/
+static void kaapi_memory_print_cache_stats(
+  kaapi_memory_device_t* device,
+  kaapi_memory_cache_t* cache,
+  const char* msg,
+  kaapi_cache_list_t* list
+)
+{
+  uint16_t lid = kaapi_memory_asid_get_lid(cache->asid);
+  kaapi_assert_debug(lid < KAAPI_MEMORY_MAX_NODES);
+  kaapi_cache_entry_t* curr  = list->end;
+
+  size_t total_size   = 0;
+  size_t xfer_size    = 0;
+  size_t pinned_size  = 0;
+  size_t invalid_size = 0;
+
+  while (curr != 0)
+  {
+    size_t size_view = kaapi_memory_view_size( &curr->mdi->replicas[lid]->view );
+    total_size += size_view;
+
+    if (!kaapi_memory_replica_is_notpinned(curr->mdi, lid))
+      pinned_size += size_view;
+
+    if (kaapi_memory_replica_is_valid_excepton(curr->mdi, lid))
+      invalid_size += size_view;
+
+    if (kaapi_memory_replica_is_xfer(curr->mdi, lid) )
+      xfer_size += size_view;
+
+    curr = curr->prev;
+  }
+  printf("Eviction from device: %li, size_alloc: %li, size_dev_alloc: %li, size_free: %li\n", lid, device->size_alloc, device->size_dev_alloc, device->size_free);
+  printf("  -- list: %s\n", msg);
+  printf("Total size : %ul\n", (unsigned long int)total_size);
+  printf("XValid size: %ul  (%.2f)\n", (unsigned long int)invalid_size, 100.0*((double)invalid_size)/(double)total_size);
+  printf("Pinned size: %ul  (%.2f)\n", (unsigned long int)pinned_size, 100.0*((double)pinned_size)/(double)total_size);
+  printf("Xfer  size : %ul  (%.2f)\n", (unsigned long int)xfer_size, 100.0*((double)xfer_size)/(double)total_size);
+}
 
 /* Initiate communication from device to the host.
    Wait completion of the communications should be done.
@@ -862,6 +913,11 @@ static int kaapi_memory_cache_evict(
   size_t size
 )
 {
+#if 0
+kaapi_memory_cache_print( device );
+kaapi_memory_print_cache_stats( device, cache, "RO", &cache->ro);
+kaapi_memory_print_cache_stats( device, cache, "RW", &cache->rw);
+#endif
   if (size >0)
   {
     int cnt = 0;
@@ -1503,7 +1559,7 @@ static int _kaapi_dsm_allocate_replica(
     kdr->ptr = kaapi_memory_alloc( asid, size );
     while (kaapi_pointer_isnull( kdr->ptr ))// && (++retry_cnt <32))
     {
-printf("Evict: %i\n", lid );
+//printf("Evict: %i\n", lid );
       int err = kaapi_memory_cache_evict(dsm->nodes[lid]->device, dsm->nodes[lid]->cache, size);
       if (err == 0)
         kdr->ptr = kaapi_memory_alloc( asid, size );
