@@ -121,22 +121,17 @@ typedef struct kaapi_data_replica {
 } kaapi_data_replica_t;
     
 /* Metadata information for each address
-   - replicas[lid] == information about replica of data on address space lid
+   - replicas[lid] == information about replica of data on address space lid (locality domain id)
    - alloc[lid bit] == 1 iff data allocated (and replica[lid].ptr != 0)
    - valid[lid bit] == 1 iff data in replica[lid] is the last recent write data
    - xfer[lid bit] == 1 iff data in replica[lid] is going to be transfered to lid.
                       upon reception the state will be updated to valid and xfer unset.
-   Each update to bit are non conflictual by thread managing devices.
-   The only exception is :
-    - read valid data in cache associated to lid_i
-    - cache storing valid data is going to evict it.
-    We use Disjktra like protocol to make coherent.
 */
 typedef struct kaapi_metadata_info {
     kaapi_data_replica_t*   replicas[KAAPI_MEMORY_MAX_NODES];
-    kaapi_atomic64_t        alloc;   /* bit i == 1 iff in data allocated in memory */
-    kaapi_atomic64_t        valid;   /* bit i == 1 iff in data valid in memory */
-    kaapi_atomic64_t        xfer;    /* bit i == 1 iff in data in transit to lid i */
+    kaapi_atomic64_t        alloc
+    kaapi_atomic64_t        valid;
+    kaapi_atomic64_t        xfer;
     const char*             debug_info;
 } kaapi_metadata_info_t;
 

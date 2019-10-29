@@ -1569,7 +1569,9 @@ static int _kaapi_dsm_deallocate_replica(
    If several possibility should return the "best" lid.
 */
 uint16_t _kaapi_get_valid_lid(
-  kaapi_metadata_info_t* mdi, kaapi_address_space_id_t dest_asid, int mark
+  kaapi_metadata_info_t* mdi,
+  kaapi_address_space_id_t dest_asid,
+  int mark
 )
 {
   uint16_t lid0, lid_dest;
@@ -1605,6 +1607,8 @@ reload:
 #endif
 
 #if 1
+/* REVOIR: topo en localitydomain & choix algorithmique
+*/
 #if 1 // for DGX1 or DGX1-MAXQ
 // TOPO DGX1 or DGX1-MAXQ
 /* 4 levels of affinity. LID=0 == CPU, so shift value +1*/
@@ -1766,7 +1770,7 @@ static int kaapi_dsm_fetch_on(
 
   /* get a valid replica with good locality. Note that on return, the replicas[lid_valid]
      is pinned until call back callback_activate_replica_on_receive_cbk is called
-     (value 1 in the call).
+     (due to flag 1 in the call).
   */
   uint16_t lid_valid = _kaapi_get_valid_lid(mdi, asid, 1);
 
@@ -1804,15 +1808,15 @@ static int kaapi_dsm_fetch_on(
 
   kaapi_data_replica_t* src_replica = mdi->replicas[lid_valid];
   kaapi_data_replica_t* dest_replica = mdi->replicas[lid];
-  kaapi_assert_debug( src_replica->ptr.ptr != 0);
-  kaapi_assert_debug( dest_replica->ptr.ptr != 0);
+  kaapi_assert_debug( src_replica->ptr.ptr != 0 );
+  kaapi_assert_debug( dest_replica->ptr.ptr != 0 );
 
-  /* do not have concurrent access to device structure : one thread manages each device */
+  /* do not have concurrent access to device structure: one thread manages each device */
   kaapi_assert_debug( !kaapi_memory_replica_is_valid(mdi, lid) );
   kaapi_assert_debug( !kaapi_memory_replica_is_xfer(mdi, lid) );
-  kaapi_assert_debug(kaapi_memory_view_size(&dest_replica->view) == kaapi_memory_view_size(&src_replica->view));
+  kaapi_assert_debug( kaapi_memory_view_size(&dest_replica->view) == kaapi_memory_view_size(&src_replica->view) );
 
-  kaapi_memory_replica_set_xfer(mdi, lid);
+  kaapi_memory_replica_set_xfer( mdi, lid );
 #if KAAPI_DEBUG
   KAAPI_ATOMIC_INCR(&pending_xfer);
 #endif
@@ -2106,4 +2110,5 @@ int kaapi_memory_group_destroy( kaapi_memgroup_t* grp )
 #endif
   return 0;
 }
+
 
