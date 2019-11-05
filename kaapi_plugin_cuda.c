@@ -175,7 +175,8 @@ typedef struct {
 
 #if KAAPI_CUDA_USE_NVLINK_TOPO
 static int* cuda_perf_topo = 0;
-static void _kaapi_get_gpu_topo()
+static int* cuda_routing_table = 0;
+static void _kaapi_get_gpu_topo(void)
 {
   CUdevice cu_device1, cu_device2;
   CUresult res;
