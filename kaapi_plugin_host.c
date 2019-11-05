@@ -92,6 +92,7 @@ static int host_copy(
     kaapi_memory_device_t* dev,
     kaapi_pointer_t dest, const kaapi_memory_view_t* view_dest,
     kaapi_pointer_t src, const kaapi_memory_view_t* view_src,
+    int flags, 
     kaapi_io_cbk_fnc_t cbk,
     void* arg0, void* arg1, void* arg2
 )

@@ -169,6 +169,7 @@ struct kaapi_memory_device {
                     const kaapi_memory_view_t* /*view_dest*/,
                     kaapi_pointer_t /*src*/,
                     const kaapi_memory_view_t* /*view_src*/,
+                    int flags, /* 0, 1, 2 */
                     kaapi_io_cbk_fnc_t cbk,
                     void* arg0, void* arg1, void* arg2
     );
@@ -375,6 +376,7 @@ extern int kaapi_memory_cache_invalidate_bloc(
 extern int kaapi_memory_copy_async(
     kaapi_pointer_t dest, const kaapi_memory_view_t* view_dest,
     kaapi_pointer_t src, const kaapi_memory_view_t* view_src,
+    int flags,
     kaapi_io_cbk_fnc_t cbk,
     void* arg0, void* arg1, void* arg2
 );

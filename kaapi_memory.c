@@ -44,7 +44,15 @@
 #include "kaapi_offload.h"
 #include "kaapi_offload_stream.h"
 
-/* 2^KAAPI_SIZE_DSM_MAP is the size of the hash map */
+/* Priorities for fecthing or copying data
+*/
+#define KAAPI_FETCH_PRIORITY_LOW    0
+#define KAAPI_FETCH_PRIORITY_NORMAL 1
+#define KAAPI_FETCH_PRIORITY_HIGH   2
+
+
+/* 2^KAAPI_SIZE_DSM_MAP is the size of the hash map
+*/
 #define KAAPI_SIZE_DSM_MAP 20
 
 /* DSM node representation
@@ -1117,6 +1125,7 @@ static void kaapi_memory_freehashmap( kaapi_hashmap_t* ht, kaapi_address_space_i
 int kaapi_memory_copy_async(
     kaapi_pointer_t dest, const kaapi_memory_view_t* view_dest,
     kaapi_pointer_t src, const kaapi_memory_view_t* view_src,
+    int flags,
     kaapi_io_cbk_fnc_t cbk,
     void* arg0, void* arg1, void* arg2
 )
@@ -1131,6 +1140,7 @@ int kaapi_memory_copy_async(
     selected,
     dest, view_dest,
     src, view_src,
+    flags,
     cbk, arg0, arg1, arg2
   );
 }
@@ -1143,7 +1153,11 @@ int kaapi_memory_copy(
     kaapi_pointer_t src, const kaapi_memory_view_t* view_src
 )
 {
-  int err = kaapi_memory_copy_async( dest, view_dest, src, view_src, 0, 0, 0, 0 );
+  int err = kaapi_memory_copy_async(
+    dest, view_dest, src, view_src,
+    KAAPI_FETCH_PRIORITY_NORMAL,
+    0, 0, 0, 0 /* cbk etc */
+  );
   if (err == EINPROGRESS)
   {
     kaapi_memory_device_t* dest_dev = kaapi_memory_device_get( dest.asid );
@@ -1812,6 +1826,7 @@ static void callback_activate_replica_on_receive_cbk(
 /* fetch data on node asid if data is not valid on it.
    Look if data is already present or not. If present, then the call returns 0.
    If data is not present a message to get it back is sent except if already under transit.
+   Flag is one of KAAPI_FETCH_XX values.
    Return 0: data is already present
    Return EINVAL: data is already valid
    Return EINPROGRESS if a message is send and data is under transfer
@@ -1820,12 +1835,16 @@ static int kaapi_dsm_fetch_on(
       kaapi_dsm_t* dsm,
       kaapi_address_space_id_t asid,
       kaapi_metadata_info_t* mdi,
+      int flags,
       kaapi_io_cbk_fnc_t cbk,
       void* arg0, void* arg1, void* arg2
 )
 {
   uint16_t lid = kaapi_memory_asid_get_lid(asid);
   kaapi_assert_debug(lid < KAAPI_MEMORY_MAX_NODES);
+  kaapi_assert_debug( (flags ==KAAPI_FETCH_PRIORITY_LOW)
+    || (flags == KAAPI_FETCH_PRIORITY_NORMAL)
+    || (flags == KAAPI_FETCH_PRIORITY_HIGH) );
 
   if (kaapi_memory_replica_is_valid(mdi, lid)) return EINVAL;
 
@@ -1836,7 +1855,7 @@ static int kaapi_dsm_fetch_on(
   uint16_t lid_valid = _kaapi_get_valid_lid(mdi, asid, 1);
 
   /* chain callbacks together.
-     TODO: avoid memory allocation here ?
+     TODO: optimize memory allocation here
      Note that here the mdi->data 'pinned' is incremented once per callback
      (it is incremented in _kaapi_get_valid_lid each time it returns a valid lid)
   */
@@ -1885,6 +1904,7 @@ static int kaapi_dsm_fetch_on(
   int err = kaapi_memory_copy_async(
       dest_replica->ptr, &dest_replica->view,
       src_replica->ptr, &src_replica->view,
+      flags,
       callback_activate_replica_on_receive_cbk,
       mdi, (void*)asid, (void*)(uintptr_t)lid_valid
   );
@@ -1935,7 +1955,7 @@ int kaapi_dsm_acquire_data(
       if (task)
         KAAPI_ATOMIC_INCR(&task->wc);
 
-      err = kaapi_dsm_fetch_on( dsm, asid, mdi, cbk, arg0, arg1, arg2 );
+      err = kaapi_dsm_fetch_on( dsm, asid, mdi, KAAPI_FETCH_PRIORITY_NORMAL, cbk, arg0, arg1, arg2 );
     }
 
     kaapi_memory_cache_touch( dsm, lid, KAAPI_ACCESS_MODE_R, mdi );
@@ -2004,7 +2024,7 @@ int kaapi_dsm_prefetch_on(
   if (err !=0) return err;
 
   if (!kaapi_memory_replica_is_valid(mdi, lid))
-    return kaapi_dsm_fetch_on( dsm, asid, mdi,
+    return kaapi_dsm_fetch_on( dsm, asid, mdi, KAAPI_FETCH_PRIORITY_LOW,
         cbk, arg0, arg1, arg2
     );
   return 0;
@@ -2130,6 +2150,7 @@ int kaapi_memory_sync_data(kaapi_memgroup_t* grp, void* ptr)
       &kaapi_the_dsm,
       kaapi_local_asid,
       mdi,
+      KAAPI_FETCH_PRIORITY_NORMAL,
       callback_signal_grp_on_receive_cbk, (void*)grp, (void*)mdi, (void*)kaapi_local_asid
   );
   if (err != EINPROGRESS)

@@ -64,12 +64,20 @@ typedef void (*kaapi_io_cbk_fnc_t)(
     void*, void*, void*
 );
 
-/* io instruction bck
+/* io instruction bck: all differents instruction should have this fields first
 */
 struct kaapi_io_cbk {
   kaapi_io_cbk_fnc_t           fnc;
   void*                        arg[3];
 };
+
+/*
+*/
+typedef enum kaapi_io_copy_priority {
+  KAAPI_IO_COPY_PRIORITY_LOW    = 0,
+  KAAPI_IO_COPY_PRIORITY_NORMAL = 1,
+  KAAPI_IO_COPY_PRIORITY_HIGH   = 2
+} kaapi_io_copy_priority_t;
 
 /* io instruction to write/read data from the corresponding device
    src == host emitting the request
@@ -77,6 +85,7 @@ struct kaapi_io_cbk {
 struct kaapi_io_copy {
   kaapi_io_cbk_fnc_t           fnc;
   void*                        arg[3];
+  kaapi_io_copy_priority_t     prio;
   const void*                  src;
   const kaapi_memory_view_t*   view_src;
   kaapi_memory_device_t*       dev_src;
@@ -438,6 +447,7 @@ static inline void kaapi_stream_insert_io_copy_inst(
     kaapi_offload_stream_t*    stream,
     kaapi_io_stream_type_t     stype,
     kaapi_io_type_t            io_type,
+    kaapi_io_copy_priority_t   prio,
     const void*                src,
     const kaapi_memory_view_t* view_src,
     kaapi_memory_device_t*     dev_src,
@@ -461,6 +471,7 @@ static inline void kaapi_stream_insert_io_copy_inst(
   inst->inst.l_io.arg[0]= arg0;
   inst->inst.l_io.arg[1]= arg1;
   inst->inst.l_io.arg[2]= arg2;
+  inst->inst.c_io.prio  = prio;
   inst->inst.c_io.src   = src;
   inst->inst.c_io.view_src  = view_src;
   inst->inst.c_io.dev_src  = dev_src;
