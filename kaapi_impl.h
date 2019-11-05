@@ -48,7 +48,7 @@
 #define KAAPI_USE_CUDA_PLUGIN 1
 
 /* do not use prefetch for successor task */
-#define KAAPI_USE_PREFETCH 1
+#define KAAPI_USE_PREFETCH 0
 #define KAAPI_MAX_PREFETCH_WINDOW 2
 
 
@@ -393,6 +393,7 @@ struct kaapi_fifo_queue {
   int32_t         H;        /* pos where to pop */
   int32_t         size;     /* size of queue */
   int32_t         push_count;
+  int32_t         pop_count;
   kaapi_task_t**  data;     /* queue of task */
   kaapi_frame_t** frame;    /* task' frame context where to signal */
   pthread_cond_t  cond_push;
