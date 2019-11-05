@@ -966,8 +966,7 @@ int xkblas_sync(void)
 //#define KAAPI_DEBUG 0
 //printf("------------ xkblas_sync: %i -> #handle: %i, #count activated: %i\n",_xkblas_generation_cache, cnt_activated_handle, count);
 
-  kaapi_sched_sync(_xkblas_thread);
-
+  /* also do sync */
   kaapi_end_dfg( _xkblas_thread );
 #define OLD_FLUSH 0
 #if OLD_FLUSH // see xkblas_memory_invalidate_caches below
@@ -1062,6 +1061,7 @@ int xkblas_memory_coherent_async(
 )
 {
 #if 0
+  xkblas_sync();
   printf("-----------------------------\n");
   for (size_t i=0; i<kaapi_localitydomain_count(KAAPI_LD_GPU); ++i)
   {
