@@ -247,8 +247,7 @@ static void kaapi_do_prefetch_data(
           &view
       );
       /* seems to be considered by dsm_prefetch also, isn't it ? */
-      if (kaapi_memory_replica_is_valid(mdi, lid)
-       || kaapi_memory_replica_is_xfer(mdi, lid))
+      if (kaapi_memory_replica_is_valid(mdi, lid))
         continue;
 
 //printf("%f: prefetch/%p\n", kaapi_get_elapsedtime(), access->data ); 
@@ -366,7 +365,21 @@ printf("Task: %p %s param[%i] @:%p view[%lu, %lu, ld:%lu]\n",
         {
           kaapi_ldid_t ldid = kaapi_task_get_ld(an->task);
           if ((ldid == device->ld->ldid) && (prefetch_taskcnt < KAAPI_MAX_PREFETCH_WINDOW)) 
+{
+//printf("Next in on same device\n");
             prefetch_tasklist[prefetch_taskcnt++] = an->task;
+}
+          if (an->sync) an = (kaapi_access_t*)an->sync->next;
+          else an = an->next;
+        }
+        if ((an !=0))// && KAAPI_ACCESS_IS_READ(an->mode))
+        {
+          kaapi_ldid_t ldid = kaapi_task_get_ld(an->task);
+          if ((ldid == device->ld->ldid) && (prefetch_taskcnt < KAAPI_MAX_PREFETCH_WINDOW)) 
+{
+//printf("Next of next in on same device\n");
+            prefetch_tasklist[prefetch_taskcnt++] = an->task;
+}
         }
       }
 #endif
