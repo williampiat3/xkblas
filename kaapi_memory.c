@@ -912,23 +912,13 @@ static int kaapi_memory_cache_evict(
   size_t size
 )
 {
-#if 0
-kaapi_memory_cache_print( device );
-kaapi_memory_print_cache_stats( device, cache, "RO", &cache->ro);
-kaapi_memory_print_cache_stats( device, cache, "RW", &cache->rw);
-#endif
-  if (size >0)
-  {
-    int cnt = 0;
-    do {
-      size = kaapi_memory_cache_evict_fromlist(device, cache, size, &cache->ro);
-      if (size >0)
-      {
-        ++cnt;
-        kaapi_offload_poll_devices();
-      }
-    } while ((size >0) && (cnt <32));
-  }
+static int volatile prt = 0;
+if (prt)
+{
+  kaapi_memory_cache_print( device );
+  kaapi_memory_print_cache_stats( device, cache, "RO", &cache->ro);
+  kaapi_memory_print_cache_stats( device, cache, "RW", &cache->rw);
+}
 
   if (size >0)
   {
@@ -943,11 +933,23 @@ kaapi_memory_print_cache_stats( device, cache, "RW", &cache->rw);
     } while ((size >0) && (cnt <2));
   }
 
+  if (size >0)
+  {
+    int cnt = 0;
+    do {
+      size = kaapi_memory_cache_evict_fromlist(device, cache, size, &cache->ro);
+      if (size >0)
+      {
+        ++cnt;
+        kaapi_offload_poll_devices();
+      }
+    } while ((size >0) && (cnt <2));
+  }
+
 
   /* here if size >0 then it could be necessary to write back valid bloc on the cache
      but not pinned.
   */
-
 #if 0//KAAPI_DEBUG
   if (size !=0)
    _kaapi_memory_cache_print(cache);
@@ -1714,7 +1716,7 @@ redo1:
         goto redo1; // next valid at same level ?
       }
       kaapi_assert_debug(lid_valid < KAAPI_MEMORY_MAX_NODES);
-      kaapi_assert_debug(!kaapi_memory_replica_is_valid(mdi, lid_valid));
+      kaapi_assert_debug(kaapi_memory_replica_is_valid(mdi, lid_valid));
 
       return lid_valid;
     }
