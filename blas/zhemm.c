@@ -382,7 +382,7 @@ extern void xkblas_zhemm_native_(
   const Complex64_t* beta,  Complex64_t* C, const int *ldc
 )
 {
-  if (dl_zhemm ==0) xkblas_load_sym((void**)&dl_zhemm,SYMBLAS_NAME(zsymm));
+  if (dl_zhemm ==0) xkblas_load_sym((void**)&dl_zhemm,SYMBLAS_NAME(zhemm));
   dl_zhemm( side, uplo,
             m, n,
             alpha, A, lda,

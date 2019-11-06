@@ -291,6 +291,7 @@ static char* name_io[] = {
       err = host_copy(&device->memdev,
         kaapi_make_pointer((void*)op->dest,asid), op->view_dest,
         kaapi_make_pointer((void*)op->src,asid), op->view_src,
+        0,
         0, 0, 0, 0
       );
     } break;

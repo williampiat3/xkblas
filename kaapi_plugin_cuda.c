@@ -671,7 +671,7 @@ static void kaapi_cuda_init_cuda_stream(
   res = cuStreamCreateWithPriority (&cios->stream, CU_STREAM_NON_BLOCKING, greatestPriority);
   CudaCheckError(res);
 
-  if ((type == KAAPI_IO_STREAM_D2H) || (type == KAAPI_IO_STREAM_H2D))
+  if ((type == KAAPI_IO_STREAM_D2H)||(type == KAAPI_IO_STREAM_H2D))
   {
     /* used by prefetching operation */
     res = cuStreamCreateWithPriority (&cios->stream_low, CU_STREAM_NON_BLOCKING, leastPriority);
@@ -907,7 +907,7 @@ static int cuda_stream_decode_ioinstruction(
       while (reg_prod != reg_sig)
         kaapi_slowdown_cpu();
 
-      kaapi_assert_debug(stream !=0);
+      kaapi_assert_debug(*stream !=0);
       struct kaapi_io_copy* op = &instr->inst.c_io;
       CUDA_MEMCPY2D pcopy;
 
@@ -946,7 +946,7 @@ static int cuda_stream_decode_ioinstruction(
               res = cuMemcpyHtoDAsync( (CUdeviceptr)dest,
                                        src,
                                        size,
-                                       stream);
+                                       *stream);
               COUNTER_CNT_H2D++;
               COUNTER_SIZE_H2D+= size;
             break;
@@ -954,7 +954,7 @@ static int cuda_stream_decode_ioinstruction(
               res = cuMemcpyDtoHAsync( dest,
                                        (CUdeviceptr)src,
                                        size,
-                                       stream);
+                                       *stream);
               COUNTER_CNT_D2H++;
               COUNTER_SIZE_D2H+= size;
             break;
@@ -965,7 +965,7 @@ static int cuda_stream_decode_ioinstruction(
                                        (CUdeviceptr)src,
                                        ((kaapi_device_cuda_t*)op->dev_src->device)->ctx,
                                        size,
-                                       stream);
+                                       *stream);
               COUNTER_CNT_D2D++;
               COUNTER_SIZE_D2D+= size;
             break;
@@ -1031,7 +1031,7 @@ static int cuda_stream_decode_ioinstruction(
             pcopy.Height       = op->view_dest->size[1];
           }
 
-          res = cuMemcpy2DAsync( &pcopy, stream );
+          res = cuMemcpy2DAsync( &pcopy, *stream );
           CudaCheckError(res);
           //kaapi_assert(res == CUDA_SUCCESS);
         } break;
@@ -1042,19 +1042,19 @@ static int cuda_stream_decode_ioinstruction(
           break;
       };
 #if CONFIG_SYNCHRONOUS_COPY
-      res = cuStreamSynchronize( stream );
+      res = cuStreamSynchronize( *stream );
       CudaCheckError(res);
       //kaapi_assert(res == CUDA_SUCCESS);
       ++ios->ok_p;
 #elif CONFIG_USE_EVENT 
-      res = cuEventRecord( cios->end_events[ ios->pos_wp % ios->count ], stream );
+      res = cuEventRecord( cios->end_events[ ios->pos_wp % ios->count ], *stream );
       CudaCheckError(res);
       //kaapi_assert(res == CUDA_SUCCESS);
 #else // no use event, no synchronous == synchronous
       #error "Unsupported configuration"
 #endif
       KAAPI_PLUGIN_TRACE_MSG("%s: stream %p instr '%s' src:%p, dest:%p size:%zu\n", __FUNCTION__,
-          (void*)stream,
+          (void*)*stream,
           name_io[instr->type],
           (void*)src,
           (void*)dest,
@@ -1063,7 +1063,7 @@ static int cuda_stream_decode_ioinstruction(
     } break;
 
     case KAAPI_IO_BARRIER:
-      res = cuStreamSynchronize( stream );
+      res = cuStreamSynchronize( *stream );
       kaapi_assert(res == CUDA_SUCCESS);
       ++ios->ok_p;
       break;
@@ -1077,7 +1077,7 @@ static int cuda_stream_decode_ioinstruction(
       KAAPI_PLUGIN_TRACE_MSG("%s: instr '%s' exec task:%p, stream: %p\n", __FUNCTION__,
           name_io[instr->type],
           op->task,
-          (void*)stream
+          (void*)*stream
       );
       kaapi_offload_device_execute_task(
         &device->inherited,
@@ -1086,11 +1086,11 @@ static int cuda_stream_decode_ioinstruction(
         cios->handle
       );
 #if CONFIG_SYNCHRONOUS_KERNEL
-      res = cuStreamSynchronize( stream );
+      res = cuStreamSynchronize( *stream );
       kaapi_assert(res == CUDA_SUCCESS);
       ++ios->ok_p;
 #elif CONFIG_USE_EVENT 
-      res = cuEventRecord(cios->end_events[ ios->pos_wp % ios->count ], stream );
+      res = cuEventRecord(cios->end_events[ ios->pos_wp % ios->count ], *stream );
       kaapi_assert(res == CUDA_SUCCESS);
 #else // no use event, no synchronous == synchronous
       #error "Unsupported configuration"

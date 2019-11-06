@@ -387,5 +387,4 @@ extern void BLAS_NAME(zher2k)(
     xkblas_memory_invalidate_caches();
  }
 }
-
 #endif
