@@ -512,7 +512,7 @@ static int cuda_copy(
   kaapi_io_stream_type_t tstream = 0;
   kaapi_io_copy_priority_t priority = KAAPI_IO_COPY_PRIORITY_NORMAL;
   if (flags == 0) /* low */
-    priority = KAAPI_IO_COPY_PRIORITY_NORMAL;
+    priority = KAAPI_IO_COPY_PRIORITY_LOW;
   else if (flags == 2)
     priority = KAAPI_IO_COPY_PRIORITY_HIGH;
   /* else == normal */
@@ -670,13 +670,10 @@ static void kaapi_cuda_init_cuda_stream(
 
   res = cuStreamCreateWithPriority (&cios->stream, CU_STREAM_NON_BLOCKING, greatestPriority);
   CudaCheckError(res);
+  /* used by prefetching operation */
+  res = cuStreamCreateWithPriority (&cios->stream_low, CU_STREAM_NON_BLOCKING, leastPriority);
+  CudaCheckError(res);
 
-  if ((type == KAAPI_IO_STREAM_D2H)||(type == KAAPI_IO_STREAM_H2D))
-  {
-    /* used by prefetching operation */
-    res = cuStreamCreateWithPriority (&cios->stream_low, CU_STREAM_NON_BLOCKING, leastPriority);
-    CudaCheckError(res);
-  }
   if (type == KAAPI_IO_STREAM_KERN)
   {
     kaapi_assert_debug( thread_type == 0 );
@@ -684,7 +681,7 @@ static void kaapi_cuda_init_cuda_stream(
      */
     cublasStatus_t cres = cublasCreate(&cios->handle);
     kaapi_assert(cres == CUBLAS_STATUS_SUCCESS);
-    cres = cublasSetStream( cios->handle, cios->stream );
+    cres = cublasSetStream( cios->handle, cios->stream);
     kaapi_assert(cres == CUBLAS_STATUS_SUCCESS);
   }
   else
@@ -885,7 +882,7 @@ static int cuda_stream_decode_ioinstruction(
 
   cudaError_t res = CUDA_SUCCESS;
   kaapi_cuda_io_stream_t* cios = (kaapi_cuda_io_stream_t*)ios;
-  CUstream* stream = (instr->inst.c_io.prio == 0 ? &cios->stream_low : &cios->stream);
+  CUstream* stream = 0;
 
   switch (instr->type)
   {
@@ -902,6 +899,8 @@ static int cuda_stream_decode_ioinstruction(
 #if KAAPI_HAVE_IO_THREADS
       kaapi_assert_debug( (thread_type == 1) || (thread_type == 2) );
 #endif
+      //stream = (instr->inst.c_io.prio == 0 ? &cios->stream_low : &cios->stream);
+      stream = &cios->stream;
 
       /* wait end of pining operation if any */
       while (reg_prod != reg_sig)
@@ -1063,7 +1062,9 @@ static int cuda_stream_decode_ioinstruction(
     } break;
 
     case KAAPI_IO_BARRIER:
-      res = cuStreamSynchronize( *stream );
+      res = cuStreamSynchronize( cios->stream );
+      kaapi_assert(res == CUDA_SUCCESS);
+      res = cuStreamSynchronize( cios->stream_low );
       kaapi_assert(res == CUDA_SUCCESS);
       ++ios->ok_p;
       break;
@@ -1073,6 +1074,8 @@ static int cuda_stream_decode_ioinstruction(
 #if KAAPI_HAVE_IO_THREADS
       kaapi_assert_debug( thread_type == 0 );
 #endif
+      /* same as cublas */
+      stream = &cios->stream;
       struct kaapi_io_kernel* op = &instr->inst.k_io;
       KAAPI_PLUGIN_TRACE_MSG("%s: instr '%s' exec task:%p, stream: %p\n", __FUNCTION__,
           name_io[instr->type],
@@ -1124,11 +1127,13 @@ static int cuda_stream_advance_pending(
   {
     res = cuStreamSynchronize( cios->stream );
     CudaCheckError(res);
+    res = cuStreamSynchronize( cios->stream_low );
+    CudaCheckError(res);
     ios->ok_p = ios->pos_wp;
     return 0;
   }
 
-  /* ios->ok_p is past the last ok pendin request: test from ok_p to pos_wp */
+  /* ios->ok_p is past the last ok pending request: test from ok_p to pos_wp */
   while (ios->ok_p < ios->pos_wp) 
   {
     int idx = ios->ok_p % ios->count;
@@ -1169,6 +1174,8 @@ static int cuda_stream_advance_pending(
   {
     res = cuStreamSynchronize( cios->stream );
     CudaCheckError(res);
+    res = cuStreamSynchronize( cios->stream_low );
+    CudaCheckError(res);
     ios->ok_p = ios->pos_wp;
     return 0;
   }
@@ -1181,6 +1188,14 @@ static int cuda_stream_advance_pending(
       return EINPROGRESS;
     }
     CudaCheckError(res);
+    res = cuStreamQuery( cios->stream_low );
+    if (res == CUDA_ERROR_NOT_READY)
+    {
+      KAAPI_PLUGIN_TRACE_OUT
+      return EINPROGRESS;
+    }
+    CudaCheckError(res);
+
     ios->ok_p = ios->pos_wp;
   }
 #endif

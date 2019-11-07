@@ -49,7 +49,7 @@
 
 /* do not use prefetch for successor task */
 #define KAAPI_USE_PREFETCH 0
-#define KAAPI_MAX_PREFETCH_WINDOW 2
+#define KAAPI_MAX_PREFETCH_WINDOW 8
 
 
 /* Mark that we compile source of the library.

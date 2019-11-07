@@ -920,6 +920,7 @@ static int kaapi_memory_cache_evict(
   size_t size
 )
 {
+#if 0
 static int volatile prt = 0;
 if (prt)
 {
@@ -927,12 +928,13 @@ if (prt)
   kaapi_memory_print_cache_stats( device, cache, "RO", &cache->ro);
   kaapi_memory_print_cache_stats( device, cache, "RW", &cache->rw);
 }
+#endif
 
   if (size >0)
   {
     int cnt = 0;
     do {
-      size = kaapi_memory_cache_evict_fromlist(device, cache, size, &cache->rw);
+      size = kaapi_memory_cache_evict_fromlist(device, cache, size, &cache->ro);
       if (size >0)
       {
         ++cnt;
@@ -945,7 +947,7 @@ if (prt)
   {
     int cnt = 0;
     do {
-      size = kaapi_memory_cache_evict_fromlist(device, cache, size, &cache->ro);
+      size = kaapi_memory_cache_evict_fromlist(device, cache, size, &cache->rw);
       if (size >0)
       {
         ++cnt;

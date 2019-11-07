@@ -212,7 +212,7 @@ static void kaapi_do_prefetch_data(
   uint16_t lid = kaapi_memory_asid_get_lid( device->memdev.asid );
 
   /* */
-  for (int i=0; i<count; ++i)
+  for (int i=4; i<count; ++i)
   {
     kaapi_task_t* task = tasklist[i];
     const kaapi_format_t* fmt = kaapi_task_getformat_ref(task);
@@ -247,10 +247,10 @@ static void kaapi_do_prefetch_data(
           &view
       );
       /* seems to be considered by dsm_prefetch also, isn't it ? */
-      if (kaapi_memory_replica_is_valid(mdi, lid))
+      if (kaapi_memory_replica_is_valid(mdi, lid)
+        || kaapi_memory_replica_is_xfer(mdi, lid))
         continue;
 
-//printf("%f: prefetch/%p\n", kaapi_get_elapsedtime(), access->data ); 
       /* else : send prefetch request */
       int err = kaapi_dsm_prefetch_on( &kaapi_the_dsm, device->memdev.asid, mdi, 
 #if KAAPI_DEBUG
