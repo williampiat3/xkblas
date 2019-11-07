@@ -1320,10 +1320,9 @@ int xkblas_auto_map(
         /* find the most square decomposition of ngpu in Gm x Gn */
         size_t g;
         for (g = Gm+1; g>0; --g)
-        {
-           if (ngpu / g * g == ngpu) break;
-        }
+           if (ngpu % g == 0) break;
 	if (g==0) { Gm = ngpu; Gn = 1; }
+	//if (g==0) { Gm = 1; Gn = ngpu; }
 	else { Gm = g; Gn = ngpu/g; }
       }
       //printf("Block2D cyclic: Blkm: %i, Blkn: %i, Gm: %i, Gn: %i\n", Blkm, Blkn, Gm, Gn);
