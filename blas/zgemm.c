@@ -251,8 +251,8 @@ int xkblas_zgemm_async(
                             transA, transB,
                             tempmm, tempnn, tempkn, 
                             *alpha, A(m, k), ldam,  /* lda * Z */
-                                   B(k, n), ldbk,  /* ldb * Y */
-                            zbeta, C(m, n), ldcm); /* ldc * Y */
+                                   B(k, n), ldbk,   /* ldb * Y */
+                            zbeta, C(m, n), ldcm);  /* ldc * Y */
                     }
                 }
                 /*

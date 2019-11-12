@@ -61,19 +61,6 @@ static void callback_epilogue_perparam(
 {
   kaapi_device_t* device = (kaapi_device_t*)arg;
   kaapi_dsm_release_data(a->mdi, device->memdev.asid, a );
-#if 0
-  if (KAAPI_ACCESS_IS_WRITE(a->mode) && (a->sync->next ==0))
-  { // anticipate copy to host
-//printf("[%s] make copy to 0\n", __FUNCTION__ );
-    int err = kaapi_dsm_prefetch_on( &kaapi_the_dsm, kaapi_local_asid, a->mdi, 0, 0, 0, 0 );
-    kaapi_assert((err ==0) || (err ==EINPROGRESS));
-#if 0
-    if (err == EINPROGRESS)
-      err = kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2H );
-    kaapi_assert_debug((err == 0) || (err == EINPROGRESS));
-#endif
-  }
-#endif
 }
 
 
@@ -90,9 +77,10 @@ static void callback_epilogue(
   fprintf(stdout, "%s\n", __FUNCTION__);
   fflush(stdout);
 #endif
-  kaapi_device_t* device = ios->stream->device;
-  kaapi_frame_t* frame = (kaapi_frame_t*)arg0;
-  kaapi_task_t* task = (kaapi_task_t*)arg1;
+  kaapi_device_t* device     = (kaapi_device_t*)arg0;
+  kaapi_task_t* task         = (kaapi_task_t*)arg1;
+  kaapi_frame_t* frame       = (kaapi_frame_t*)arg2;
+//printf("callback_epilogue:: task: %p, device: %p\n", task, device);
 
   /* activate successors : reverse the natural order of ready successor
      - it could be best to keep this order by 1/ pushing into local list
@@ -107,8 +95,14 @@ static void callback_epilogue(
   );
 //printf("%f: %i activate: #task=%i\n", kaapi_get_elapsedtime(), device->ctxt->kid, cnt );
 
+  ++device->cnt_exec;
   if (frame)
+  {
     KAAPI_ATOMIC_INCR(&frame->exec_count);
+  }
+  else {
+    printf("Warning, exec task without frame....\n");
+  }
   task->flags |= KAAPI_TASK_FLAG_EXEC;
 
   KAAPI_OFFLOAD_TRACE_OUT
@@ -125,10 +119,11 @@ static void callback_set_valid(
 )
 {
   KAAPI_OFFLOAD_TRACE_IN
-  kaapi_metadata_info_t* mdi __attribute__((unused)) = (kaapi_metadata_info_t*)arg0;
+  kaapi_device_t* device     = (kaapi_device_t*)arg0;
   kaapi_task_t* task         = (kaapi_task_t*)arg1;
   kaapi_frame_t* frame       = (kaapi_frame_t*)arg2;
 
+//printf("set valid:: task: %p, device: %p\n", task, device);
   if (task !=0)
   {
     int wc = KAAPI_ATOMIC_DECR(&task->wc);
@@ -142,7 +137,7 @@ static void callback_set_valid(
         KAAPI_IO_STREAM_KERN,
         task, frame,
         callback_epilogue,
-        frame, task, 0
+        device, task, frame
       );
       kaapi_offload_stream_process_instruction( ios->stream, KAAPI_IO_STREAM_KERN );
     }
@@ -168,12 +163,14 @@ int kaapi_offload_device_execute_task(
   kaapi_format_t* fmt = kaapi_task_getformat_ref(task);
   ++thread_stat[ctxt->tid].counter[KAAPI_CNT_TASK_EXEC];
   ctxt->pc = task;
-  ++device->cnt_exec;
   //printf("%li: %s execute task: %p  %s\n", kaapi_get_elapsedns(), __func__, task, fmt->name );
   ((kaapi_task_bodyfnc_gpu_t)fmt->entrypoint[device->driver->f_get_type()])(
       task, kaapi_context2thread(ctxt), handle
   );
 #if KAAPI_HAVE_IO_THREADS==0
+#if KAAPI_USE_STREAM_D2D
+  kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2D );
+#endif
   if (kaapi_taskflag_get(task, KAAPI_TASK_FLAG_INCOM))
     kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2H );
   if (kaapi_taskflag_get(task, KAAPI_TASK_FLAG_OUTCOM))
@@ -212,7 +209,7 @@ static void kaapi_do_prefetch_data(
   uint16_t lid = kaapi_memory_asid_get_lid( device->memdev.asid );
 
   /* */
-  for (int i=4; i<count; ++i)
+  for (int i=0; i<count; ++i)
   {
     kaapi_task_t* task = tasklist[i];
     const kaapi_format_t* fmt = kaapi_task_getformat_ref(task);
@@ -349,8 +346,10 @@ printf("Task: %p %s param[%i] @:%p view[%lu, %lu, ld:%lu]\n",
             mp,
             mdi,
             callback_set_valid,
-            (void*)mdi, (void*)task, (void*)frame
+            (void*)device, (void*)task, (void*)frame
         );
+//printf("acquire_data:: task: %p, device: %p\n", task, device);
+        kaapi_assert((err ==0)||(err == ENOMEM)||(err ==EINPROGRESS));
         if (err == ENOMEM)
           kaapi_offload_wait_stream( &device->stream, KAAPI_IO_STREAM_D2H);
       } while (err == ENOMEM);
@@ -372,7 +371,8 @@ printf("Task: %p %s param[%i] @:%p view[%lu, %lu, ld:%lu]\n",
           if (an->sync) an = (kaapi_access_t*)an->sync->next;
           else an = an->next;
         }
-        if ((an !=0))// && KAAPI_ACCESS_IS_READ(an->mode))
+#if 0 //NEXTNEXT
+        if ((an !=0) && KAAPI_ACCESS_IS_READ(an->mode))
         {
           kaapi_ldid_t ldid = kaapi_task_get_ld(an->task);
           if ((ldid == device->ld->ldid) && (prefetch_taskcnt < KAAPI_MAX_PREFETCH_WINDOW)) 
@@ -381,6 +381,7 @@ printf("Task: %p %s param[%i] @:%p view[%lu, %lu, ld:%lu]\n",
             prefetch_tasklist[prefetch_taskcnt++] = an->task;
 }
         }
+#endif
       }
 #endif
 
@@ -405,6 +406,11 @@ printf("Task: %p %s param[%i] @:%p view[%lu, %lu, ld:%lu]\n",
     kaapi_do_prefetch_data( device, prefetch_taskcnt, prefetch_tasklist );
 #endif
 
+#if KAAPI_USE_STREAM_D2D
+  kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2D );
+#endif
+  kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_H2D );
+
 
   /* if nothing remote or all remote finished, then insert
      task for execution in the device stream
@@ -418,7 +424,7 @@ printf("Task: %p %s param[%i] @:%p view[%lu, %lu, ld:%lu]\n",
       KAAPI_IO_STREAM_KERN,
       task, frame,
       callback_epilogue,
-      frame, task, 0
+      device, task, frame
     );
     kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_KERN );
   }
@@ -532,22 +538,18 @@ redo:
 
     if (task ==0)
     {
-      kaapi_assert(kaapi_queue_empty( device->ctxt->queue ) );
       int err;
-      /* process memsync request here when list of task is empty */
-      if (device->request.op != KAAPI_DEVICEOP_NOP)
+      /* wait no more local task */
+      while ((device->request.op == KAAPI_DEVICEOP_NOP) 
+          && (device->exec_count < device->spawn_count + device->ld->queue->push_count))
       {
-        /* wait no more task */
-        while (device->exec_count < device->spawn_count + device->ld->queue->push_count)
-        {
-          task = kaapi_queue_pop(device->ctxt, device->ctxt->queue, 0);
-          if (task ==0)
-            task = kaapi_fifo_queue_pop(device->ld->queue, &frame);
-          else 
-            ++device->spawn_count;
-          if (task !=0) goto prepare_execute;
-          kaapi_offload_poll_device( device );
-        } 
+        task = kaapi_queue_pop(device->ctxt, device->ctxt->queue, 0);
+        if (task ==0)
+          task = kaapi_fifo_queue_pop(device->ld->queue, &frame);
+        else 
+          ++device->spawn_count;
+        if (task !=0) goto prepare_execute;
+        kaapi_offload_poll_device( device );
       }
 
       /* may be request */
@@ -555,11 +557,13 @@ redo:
       {
         case KAAPI_DEVICEOP_NOP:
         {
+          //printf("DEVICEOP_NOP\n");
           kaapi_slowdown_cpu();
         } break;
 
         case KAAPI_DEVICEOP_WRITEBACK:
         {
+          LOGDEBUG(printf("DEVICEOP_WRITEBACK\n"));
 do_writeback:
           /* writeback policy: if counter ==0, asynchronous call without any mean to view completion */
           if (device->request.counter ==0)
@@ -581,10 +585,18 @@ printf("WriteBack device:%i counter: %lu, send msg: %lu\n", kaapi_memory_asid_ge
             }
 #endif
             /* make progress of requests */
-            err = kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2H );
+
+#if KAAPI_USE_STREAM_D2D
+            /* test completion of input back data */
+            err = kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2D );
             if ((err != 0) && (err != EINPROGRESS)) goto out_device_writeback;
+            err = kaapi_offload_test_stream( &device->stream, KAAPI_IO_STREAM_D2D);
+            if (err) goto out_device_writeback;
+#endif
 
             /* test completion of input back data */
+            err = kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2H );
+            if ((err != 0) && (err != EINPROGRESS)) goto out_device_writeback;
             err = kaapi_offload_test_stream( &device->stream, KAAPI_IO_STREAM_D2H);
             if (err) goto out_device_writeback;
 
@@ -603,6 +615,14 @@ out_device_writeback:
 
         case KAAPI_DEVICEOP_WRITEBACK_WAIT:
         {
+          LOGDEBUG(printf("DEVICEOP_WRITEBACK_WAIT\n"));
+
+#if KAAPI_USE_STREAM_D2D
+          err = kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2D );
+          if ((err != 0) && (err != EINPROGRESS)) goto out_device_memsync;
+          err = kaapi_offload_wait_stream( &device->stream, KAAPI_IO_STREAM_D2D);
+          if (err) goto out_device_writeback;
+#endif
           err = kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2H );
           if ((err != 0) && (err != EINPROGRESS)) goto out_device_memsync;
           err = kaapi_offload_wait_stream( &device->stream, KAAPI_IO_STREAM_D2H);
@@ -618,6 +638,7 @@ out_device_writeback:
 
         case KAAPI_DEVICEOP_MEMSYNC:
         {
+          LOGDEBUG(printf("DEVICEOP_MEMSYNC\n"));
 #if 0
 printf("Recv memsync device:%i counter: %lu\n", kaapi_memory_asid_get_lid(device->memdev.asid), KAAPI_ATOMIC_READ(device->request.counter));
 #endif
@@ -631,6 +652,13 @@ printf("Recv memsync device:%i counter: %lu\n", kaapi_memory_asid_get_lid(device
           if ((err != 0) && (err != EINPROGRESS)) goto out_device_memsync;
           err = kaapi_offload_wait_stream( &device->stream, KAAPI_IO_STREAM_KERN);
           if (err) goto out_device_memsync;
+
+#if KAAPI_USE_STREAM_D2D
+          err = kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2D );
+          if ((err != 0) && (err != EINPROGRESS)) goto out_device_memsync;
+          err = kaapi_offload_wait_stream( &device->stream, KAAPI_IO_STREAM_D2D);
+          if (err) goto out_device_memsync;
+#endif
 
           err = kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2H );
           if ((err != 0) && (err != EINPROGRESS)) goto out_device_memsync;
@@ -662,9 +690,9 @@ out_device_memsync:
           kaapi_assert(err== 0);
         } break;
 
-
         case KAAPI_DEVICEOP_INVALIDATE_CACHES:
         {
+          LOGDEBUG(printf("DEVICEOP_INVALIDATE_CACHES\n"));
           err = kaapi_offload_poll_device( device );
           if ((err != 0) && (err != EINPROGRESS)) goto out_ic;
           kaapi_memory_invalidate_cache( device->memdev.asid );
@@ -693,7 +721,7 @@ prepare_execute:
       do {
         kaapi_offload_poll_device( device );
       } while ( /*kaapi_offload_stream_size(&device->stream, KAAPI_IO_STREAM_KERN)*/
-                kaapi_offload_stream_sizepending(&device->stream, KAAPI_IO_STREAM_KERN) >= kaapi_default_param.cuda_conc_strem_kernel*kaapi_default_param.cuda_conc_kernel);
+                kaapi_offload_stream_sizepending(&device->stream, KAAPI_IO_STREAM_KERN) >= kaapi_default_param.cuda_conc_stream_kernel*kaapi_default_param.cuda_conc_kernel);
     }
     kaapi_offload_poll_device( device );
 
@@ -959,16 +987,19 @@ out:
 
 /*
 */
-size_t kaapi_offload_node_get_total_mem(
-  kaapi_device_t* device
+size_t kaapi_offload_get_mem_info(
+  kaapi_device_t* device,
+  size_t* mem_total, size_t* mem_limit
 )
 {
   KAAPI_OFFLOAD_TRACE_IN
   size_t retval = (size_t)-1UL;
-  if (device->is_initialized)
+  if (mem_total) *mem_total = (size_t)-1UL;
+  if (mem_limit) *mem_limit = (size_t)-1UL;
+  if (device->is_initialized) 
   {
     kaapi_device_t* save_device __attribute__((unused))= kaapi_offload_device_push( device );
-    retval = device->memdev.f_get_total_mem( &device->memdev );
+    retval = device->memdev.f_get_mem_info( &device->memdev, mem_total, mem_limit );
     kaapi_offload_device_pop( device );
   }
   KAAPI_OFFLOAD_TRACE_OUT

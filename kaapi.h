@@ -1063,7 +1063,6 @@ static inline int32_t kaapi_task_commit(kaapi_thread_t* thread, kaapi_task_t* ta
   /* KAAPI_TASK_FLAG_NOLINK: used to no push task in ready list */
   if (task->flags & KAAPI_TASK_FLAG_NOLINK)
     return -1;
-  /* no required : */
   ++thread->cnt;
   if (kaapi_taskflag_get(task, KAAPI_TASK_FLAG_INDEPENDENT) || (wc==0))
     return kaapi_queue_push(thread, 0, task);

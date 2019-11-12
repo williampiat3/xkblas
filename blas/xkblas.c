@@ -225,7 +225,7 @@ uint16_t xkblas_get_ld(
     goto retval;
   }
   else {
-    lid = _kaapi_get_valid_lid( mdi, 0, 0 );
+    lid = _kaapi_get_source_lid( &kaapi_the_dsm, mdi, 0, 0 );
     if ((lid ==lid0) && (count >0))
       lid = kaapi_localitydomain_get_num(KAAPI_LD_GPU, rand()%count);
   }
@@ -242,7 +242,7 @@ void xkblas_set_param(size_t nb, size_t p)
 {
   printf("In %s: nb:%li, p: %li\n", __func__, nb, p );
   NB=nb;
-  if (p>= sizeof(double)) /* max precision */
+  if (p > sizeof(double)) /* max precision */
     p = 16;
   kaapi_memory_set_info( KAAPI_MEMORY_EXPECTED_BLOCK, nb*nb* p );
 }
@@ -565,6 +565,7 @@ static void NAME(task_body_gpu)( kaapi_task_t* task, kaapi_thread_t* thread, voi
   /* Make execution as if task_body_gpu spawn continuation (reception of communication)
      in order to detect that end of tasks execution
   */
+//printf("----------- Writeback task\n");
   NAME(Arg)* taskarg = kaapi_task_getargst(task,NAME(Arg));
 #if KAAPI_DEBUG
   KAAPI_ATOMIC_INCR(&pending_writeback);

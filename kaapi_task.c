@@ -188,7 +188,13 @@ int32_t kaapi_queue_push( kaapi_thread_t* thread, kaapi_frame_t* frame, kaapi_ta
   if ((ldid != (kaapi_ldid_t)-1) && ((ctxt->ld ==0) || ((ctxt->ld !=0) && (ldid != ctxt->ld->ldid))))
   {
     kaapi_localitydomain_t* ld = kaapi_localitydomain_get(ldid);
-    if (ld ==0) return -1;
+    if (ld ==0) 
+    {
+#if KAAPI_DEBUG
+      printf("Error in %s\n", __func__); fflush(stdout);
+#endif
+      return -1;
+    }
     if (frame ==0) frame = ctxt->unlink;
     return kaapi_fifo_queue_push(
         ld->queue,
@@ -1145,7 +1151,6 @@ int kaapi_sched_sync( kaapi_thread_t* thread )
   do
   {
     {
-#if 1
       kaapi_pop_request_t request;
       /* pop in my list */
       request.op      = KAAPI_REQUEST_OP_POP;
@@ -1156,11 +1161,7 @@ int kaapi_sched_sync( kaapi_thread_t* thread )
       if (KAAPI_REQUEST_S_OK !=
           kaapi_sched_process_request(ctxt->team, ctxt,
                                       (kaapi_request_t*) &request ))
-       break;
-#else
-      task = kaapi_queue_pop(ctxt->queue, unlink->save_T);
-      if (task == 0) break;
-#endif
+        break;
     }
 exec_start:
     {
@@ -1227,8 +1228,6 @@ exec_start:
           printf("%i:: Return from suspend work on queue:%p [T:%i, H:%i]\n",
           (int)ctxt->kid, (void*)ctxt->queue, ctxt->queue->T, ctxt->queue->H);
         )
-//printf("Add: #task=%i\n",qf.H-qf.T);
-        //KAAPI_ATOMIC_ADD( unlink->exec_count, qf.H-qf.T );
       }
       kaapi_atomic_lock(&ctxt->lock);
       for (int p=0; p<=KAAPI_TASK_MAX_PRIORITY; ++p)

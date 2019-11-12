@@ -166,7 +166,8 @@ typedef enum kaapi_io_stream_type {
   KAAPI_IO_STREAM_H2D  = 0, /* from CPU to GPU */
   KAAPI_IO_STREAM_KERN = 1,
   KAAPI_IO_STREAM_D2H  = 2, /* from GPU to CPU */
-  KAAPI_IO_STREAM_ALL         /* internal purpose */
+  KAAPI_IO_STREAM_D2D  = 3, /* from GPU to GPU */
+  KAAPI_IO_STREAM_ALL       /* internal purpose */
 } kaapi_io_stream_type_t;
 
 
@@ -187,6 +188,7 @@ typedef enum kaapi_io_stream_type {
 */
 typedef struct kaapi_io_stream {
   kaapi_io_stream_type_t       type;
+  kaapi_atomic_t               lock;      /* arithmetic lock */
   uint64_t                     count;     /* the size of array instr and pending */
   uint64_t                     pos_r;	  /* first instruction to process */
   uint64_t                     pos_w;	  /* next position for writing instructions */
@@ -200,9 +202,9 @@ typedef struct kaapi_io_stream {
 } kaapi_io_stream_t;
 
 
-/* Kaapi offload stream is a set of multiple stream dedicated to manage a device.
-   Streams are decoupled from input/output/kernel executions.
-   The number of stream per type is subject to change at start times
+/* Kaapi offload stream is virtual interface to be implemented by a device.
+   Streams are decoupled from H2D/D2H/D2D/kernel executions.
+   The number of stream per type is subject to change at start time
    by reading environement variables. See kaapi_usage.
 
    ios[0] is the pointer of all the iostream_t*.
@@ -210,9 +212,9 @@ typedef struct kaapi_io_stream {
 */
 typedef struct kaapi_offload_stream {
   struct kaapi_device*   device;
-  int                    count[3];    /* number of iostream per type */
-  int                    next[3];     /* next  stream fifo */
-  kaapi_io_stream_t**    ios[3];      /* relatively to the host that emits request */
+  int                    count[KAAPI_IO_STREAM_ALL];    /* number of iostream per type */
+  int                    next[KAAPI_IO_STREAM_ALL];     /* next  stream fifo */
+  kaapi_io_stream_t**    ios[KAAPI_IO_STREAM_ALL];      /* relatively to the host that emits request */
 
   /* virtualisation */
   struct kaapi_io_stream* (*f_stream_alloc)(

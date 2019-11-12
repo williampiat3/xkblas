@@ -524,7 +524,7 @@ static inline int kaapi_atomic_assertlocked( kaapi_lock_t* lock)
 */
 typedef struct kaapi_lock_t {
   volatile int32_t  _counter;
-  volatile int32_t  _sync;     /* used for fastes waitlock synchronization */
+  volatile int32_t  _sync;     /* used for fast waitlock synchronization */
 #if KAAPI_DEBUG
   volatile uint32_t _owner;
   volatile uint32_t _unlocker;
