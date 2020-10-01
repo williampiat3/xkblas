@@ -2270,15 +2270,17 @@ reload:
     return lid0;
   }
 
-
-#if 1
   /* return the best source pointer for the device lid_dest */
   kaapi_memory_device_t* memdev = kaapi_the_dsm.nodes[lid_dest]->device;
   if (memdev)
   {
     while (valid_bit !=0)
     {
+#if KAAPI_USE_FAVOR_D2D_1 // 1 to activate multi-OP
       lid_src = memdev->f_get_source( memdev, lid0, valid_bit, xfer_bit );
+#else
+      lid_src = memdev->f_get_source( memdev, lid0, valid_bit, 0 );
+#endif
       if (lid_src == (uint16_t)-1) break;
       valid_bit &= ~(1<<lid_src);
       if (kaapi_memory_replica_is_valid(mdi, lid_src))
@@ -2299,95 +2301,9 @@ reload:
         return lid_src;
     }
     return lid0;
-  }
 #endif
-
-#elif 0
-/* REVOIR: topo en localitydomain & choix algorithmique
-*/
-#if 1 // for DGX1 or DGX1-MAXQ
-// TOPO DGX1 or DGX1-MAXQ
-/* 4 levels of affinity. LID=0 == CPU, so shift value +1*/
-#define HLEVEL_AFFINITY 4
-#define BIT(x) (1<<(1+(x)))
-static int affinity[9][HLEVEL_AFFINITY] = {
-  { 0, ~0,         0,                   0},
-  { BIT(1), BIT(3)|BIT(4), BIT(1)|BIT(2), BIT(5)|BIT(6)|BIT(7)},
-  { BIT(2), BIT(2)|BIT(5), BIT(0)|BIT(3), BIT(4)|BIT(6)|BIT(7)},
-  { BIT(3), BIT(1)|BIT(3), BIT(0)|BIT(6), BIT(4)|BIT(5)|BIT(7)},
-  { BIT(4), BIT(0)|BIT(2), BIT(1)|BIT(7), BIT(4)|BIT(5)|BIT(6)},
-  { BIT(5), BIT(0)|BIT(7), BIT(5)|BIT(6), BIT(1)|BIT(2)|BIT(3)},
-  { BIT(6), BIT(1)|BIT(6), BIT(4)|BIT(7), BIT(0)|BIT(2)|BIT(3)},
-  { BIT(7), BIT(5)|BIT(7), BIT(2)|BIT(4), BIT(0)|BIT(1)|BIT(3)},
-  { BIT(8), BIT(4)|BIT(6), BIT(3)|BIT(5), BIT(0)|BIT(1)|BIT(2)}
-};
-#else // for BLAISE
-// TOPO BLAISE
-/* 3 levels of affinity. LID=0 == CPU, so shift value +1*/
-#define BIT(x) (1<<(1+(x)))
-#define HLEVEL_AFFINITY 3
-static int affinity[5][HLEVEL_AFFINITY] = {
-  { 0, ~0,         0,       },
-  { 0, BIT(3), BIT(1)|BIT(2)},
-  { 1, BIT(2), BIT(0)|BIT(3)},
-  { 2, BIT(1), BIT(0)|BIT(3)},
-  { 3, BIT(0), BIT(1)|BIT(2)}
-};
-#endif // DGX1 of MAXQ
-
-  for (int i=1; i<HLEVEL_AFFINITY; ++i)
-  {
-    if (valid_bit & affinity[lid_dest][i])
-    {
-redo1:
-      lid_src = __builtin_ffsll( valid_bit & affinity[lid_dest][i] );
-      if (lid_src ==0) { ++i; continue; }
-      --lid_src;
-      valid_bit &= ~(1<<lid_src);
-      if (!kaapi_memory_replica_is_valid(mdi, lid_src))
-      {
-        goto redo1; // next valid at same level ?
-      }
-      kaapi_assert_debug(lid_src < KAAPI_MEMORY_MAX_NODES);
-      kaapi_assert_debug(kaapi_memory_replica_is_valid(mdi, lid_src));
-
-      return lid_src;
-    }
   }
-  valid_bit=0;
 
-#if KAAPI_USE_FAVOR_D2D_1 // 1 to activate multi-OP
-  /* not found valid lid. Check if xfer source exist */
-  for (int i=1; i<HLEVEL_AFFINITY-1; ++i)
-  {
-    if (xfer_bit & affinity[lid_dest][i])
-    {
-redo2:
-      lid_src = __builtin_ffsll( xfer_bit & affinity[lid_dest][i] );
-      if (lid_src ==0) { ++i; continue; }
-      --lid_src;
-      xfer_bit &= ~(1<<lid_src);
-      kaapi_assert_debug(kaapi_memory_replica_is_xfer(mdi, lid_src)||kaapi_memory_replica_is_valid(mdi,lid_src));
-      if (!kaapi_memory_replica_is_xfer(mdi, lid_src)
-       && !kaapi_memory_replica_is_valid(mdi, lid_src))
-      {
-        goto redo2; // next valid at same level ?
-      }
-      kaapi_assert_debug(lid_src < KAAPI_MEMORY_MAX_NODES);
-      kaapi_assert_debug(kaapi_memory_replica_is_xfer(mdi, lid_src)
-        ||kaapi_memory_replica_is_valid(mdi, lid_src));
-
-      return lid_src;
-    }
-  }
-  xfer_bit=0;
-  return lid0;
-#endif
-
-  goto reload;
-#else // if 1
-
-#if 1 // RANDOM
 {
   int rnd = rand() % __builtin_popcountll(valid_bit);
   for (int i=0; i<rnd; ++i)
@@ -2398,8 +2314,6 @@ redo2:
     valid_bit &= ~(1<<lid_src);
   }
 }
-#endif
-#endif
 
 redo:
   lid_src = __builtin_ffsll( valid_bit );
