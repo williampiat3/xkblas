@@ -49,6 +49,18 @@
 //#define LOGDEBUG(x) x
 
 
+#if KAAPI_SLEEP_DEVICETHREAD
+/* same as wakeup without lock/unlock */
+static void kaapi_offload_device_wakeup_(kaapi_device_t* const device)
+{
+  if (device->issleeping == 1)
+  {
+    device->issleeping = 0;
+    kaapi_assert(0 == pthread_cond_signal(&device->cond_sleep));
+  }
+}
+#endif
+
 
 /*
 */
@@ -505,11 +517,21 @@ static int kaapi_offload_request2device( kaapi_device_t* device, kaapi_device_op
   int res = 0;
   pthread_mutex_lock(&device->lock);
   while (device->request.op != KAAPI_DEVICEOP_NOP)
+  {
+#if KAAPI_SLEEP_DEVICETHREAD
+    kaapi_offload_device_wakeup_(device);
+#endif
     pthread_cond_wait(&device->cond, &device->lock);
+  }
 
   /* send op */
   device->request.arg = 0;
   device->request.op = op;
+
+#if KAAPI_SLEEP_DEVICETHREAD
+  kaapi_offload_device_wakeup_(device);
+#endif
+  pthread_mutex_unlock(&device->lock);
   return res;
 }
 
@@ -519,8 +541,14 @@ static int kaapi_offload_requestwait( kaapi_device_t* device)
 {
   int res;
   /* wait reply */
+  pthread_mutex_lock(&device->lock);
   while (device->request.op != KAAPI_DEVICEOP_REPLY)
+  {
+#if KAAPI_SLEEP_DEVICETHREAD
+    kaapi_offload_device_wakeup_(device);
+#endif
     pthread_cond_wait(&device->cond, &device->lock);
+  }
   res = device->request.err;
   device->request.op      = KAAPI_DEVICEOP_NOP;
   device->request.arg     = 0;
@@ -581,7 +609,20 @@ int kaapi_sched_idle_offload(
 
   do
   {
-    if (f_fini && f_fini(arg)) goto r_exit;
+#if KAAPI_SLEEP_DEVICETHREAD
+    while ((device->request.op == KAAPI_DEVICEOP_NOP)
+        && kaapi_queue_empty(ctxt->queue)
+        && (device->exec_count == device->spawn_count + device->ld->queue->push_count)
+        && (device->ld->queue->push_count == device->ld->queue->pop_count)
+        && kaapi_offload_stream_isempty(&device->stream, KAAPI_IO_STREAM_ALL)
+    )
+    {
+      if (f_fini && f_fini(arg)) goto r_exit;
+      kaapi_offload_device_sleep(device);
+    }
+#else
+      if (f_fini && f_fini(arg)) goto r_exit;
+#endif
 
     /* */
 redo:
@@ -854,6 +895,13 @@ void* kaapi_offload_device_thread( void* arg )
 
   /* infinite loop with the device context */
   kaapi_offload_device_push( device );
+
+  /* */
+#if KAAPI_SLEEP_DEVICETHREAD
+  kaapi_fifo_register_waiter( device->ld->queue, kaapi_offload_device_wakeup, device );
+#else
+  kaapi_fifo_register_waiter( device->ld->queue, 0, 0);
+#endif
   int err = kaapi_sched_idle_offload(thread, _kaapi_device_finalize, device);
   kaapi_assert((err==0)||(err==EINTR));
   KAAPI_DEBUG_INST(printf("Device thread for device:%i exit\n",device->device_id ));
@@ -1037,6 +1085,24 @@ void kaapi_offload_device_finalize(kaapi_device_t* const device)
   KAAPI_OFFLOAD_TRACE_OUT
 }
 
+#if KAAPI_SLEEP_DEVICETHREAD
+void kaapi_offload_device_sleep(kaapi_device_t* const device)
+{
+  kaapi_assert(0 == pthread_mutex_lock(&device->lock));
+  device->issleeping = 1;
+  while (device->issleeping == 1)
+    kaapi_assert(0 == pthread_cond_wait(&device->cond_sleep, &device->lock));
+  kaapi_assert(0 == pthread_mutex_unlock(&device->lock));
+}
+
+
+void kaapi_offload_device_wakeup(kaapi_device_t* const device)
+{
+  kaapi_assert(0 == pthread_mutex_lock(&device->lock));
+  kaapi_offload_device_wakeup_(device);
+  kaapi_assert(0 == pthread_mutex_unlock(&device->lock));
+}
+#endif
 
 /* Push== push the device context as the default context
 */

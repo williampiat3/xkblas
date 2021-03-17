@@ -81,6 +81,11 @@ int kaapi_localitydomain_finalize(void)
 
 /*
 */
+static int _kaapi_fifo_queue_init( kaapi_fifo_queue_t* rd );
+
+
+/* Initialize
+*/
 int kaapi_localitydomain_init( kaapi_localitydomain_t* ld, kaapi_device_t* device )
 {
   int err;
@@ -89,27 +94,9 @@ int kaapi_localitydomain_init( kaapi_localitydomain_t* ld, kaapi_device_t* devic
   ld->queue = rd = malloc(sizeof(kaapi_fifo_queue_t));
   if (rd ==0) return ENOMEM;
 
-  /* fifo_queue_init */
-  rd->T = rd->H = 0;
-  rd->data = 0;
-  rd->frame = 0;
-  rd->size = 0;
-  rd->push_count = 0;
-  rd->pop_count = 0;
-  rd->waiter_push = 0;
-  rd->waiter_pop  = 0;
-  err = pthread_mutex_init(&rd->lock, 0);
-  if (err) return err;
-  err = pthread_cond_init(&rd->cond_push, 0);
-  if (err)
-    goto label_err1;
-  err = pthread_cond_init(&rd->cond_pop, 0);
-
+  err = _kaapi_fifo_queue_init(rd);
   if (err)
   {
-    pthread_cond_destroy(&rd->cond_push);
-label_err1:
-    pthread_mutex_destroy(&rd->lock);
     free(ld->queue);
     ld->queue = 0;
     return err;
@@ -124,7 +111,6 @@ int kaapi_localitydomain_destroy( kaapi_localitydomain_t* ld )
   kaapi_fifo_queue_t* rd = ld->queue;
   pthread_mutex_destroy(&rd->lock);
   pthread_cond_destroy(&rd->cond_push);
-  pthread_cond_destroy(&rd->cond_pop);
   free(ld->queue->data);
   free(ld->queue->frame);
   free(ld->queue);
@@ -298,6 +284,35 @@ const char* kaapi_localitydomain_info(
 }
 
 
+/*
+*/
+static int _kaapi_fifo_queue_init( kaapi_fifo_queue_t* rd )
+{
+  int err = 0;
+  rd->T = rd->H = 0;
+  rd->data = 0;  /* lazy allocation */
+  rd->size = 0;
+  rd->push_count = 0;
+  rd->pop_count = 0;
+  rd->waiter_push = 0;
+  
+  err = pthread_mutex_init(&rd->lock, 0);
+  if (err) return err;
+  err = pthread_cond_init(&rd->cond_push, 0);
+  if (err)
+    goto label_err1;
+  rd->cbk_fnc = 0;
+  rd->cbk_arg = 0;
+
+  if (err)
+  {
+    pthread_cond_destroy(&rd->cond_push);
+label_err1:
+    pthread_mutex_destroy(&rd->lock);
+  }
+  return err;
+}
+
 
 
 /* */
@@ -354,8 +369,11 @@ int32_t kaapi_fifo_queue_push(
   rd->frame[idx] = frame;
   ++rd->push_count;
 
-  if (rd->waiter_pop)
-    pthread_cond_signal(&rd->cond_pop);
+  if (rd->cbk_fnc)
+  {
+    //printf("Call call back\n");
+    rd->cbk_fnc(rd->cbk_arg);
+  }
 
   pthread_mutex_unlock(&rd->lock);
 
@@ -392,3 +410,15 @@ kaapi_task_t* kaapi_fifo_queue_pop(
   return task;
 }
 
+/* block caller while the queue is empty */
+int kaapi_fifo_register_waiter(
+    kaapi_fifo_queue_t* rd,
+    void (*callback)(void*),
+    void* arg
+)
+{
+  //rd->waiter_pop = 1;
+  rd->cbk_fnc = callback;
+  rd->cbk_arg = arg;
+  return 0;
+}
