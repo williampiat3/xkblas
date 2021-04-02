@@ -125,5 +125,11 @@ void INSERT_TASK_zhemm(
 );
 void register_format_zhemm(void);
 
+void INSERT_TASK_zswap(
+    size_t m, size_t n, size_t i, size_t j,
+    xkblas_matrix_descr_t *C, size_t Cm, size_t Cn, size_t ldc
+);
+void register_format_zswap(void);
+
 #endif
 
