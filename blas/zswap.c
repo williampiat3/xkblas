@@ -65,11 +65,11 @@ int xkblas_zswap_async(
         kaapi_error("zswap", "illegal value of N");
         return -4;
     }
-    if ((i < 0) || (i>N)) {
+    if ((i < 0) || (i>N)) {
         kaapi_error("zswap", "illegal value of i");
         return -5;
     }
-    if ((j < 0) || (j>N)) {
+    if ((j < 0) || (j>N)) {
         kaapi_error("zswap", "illegal value of j");
         return -8;
     }
@@ -105,7 +105,7 @@ int xkblas_zswap_async(
 
     size_t m, n, k;
     size_t ldam, ldak, ldbn, ldbk, ldcm;
-    size_t tempmm, tempnn, tempkn, tempkm;
+    size_t tempmm, tempi, tempj;
 
     Complex64_t zs;
 
@@ -115,17 +115,19 @@ int xkblas_zswap_async(
     /* get the bloc's indexes holding i and j */
     int ib = i / Cnb;
     int jb = j / Cnb;
+    /* N-dim bloc size at column position ib and jb */
+    tempi = ib == Cnt-1 ? N-ib*Cnb : Cnb;
+    tempj = jb == Cnt-1 ? N-jb*Cnb : Cnb;
+    ldcm = LDC; //BLKLDD(C, m);
+
     for (m = 0; m < Cmt; m++)
     {
-      ldcm = LDC; //BLKLDD(C, m);
       /* M-dim bloc size at row position m */
       tempmm = m == Cmt-1 ? M-m*Cmb : Cmb;
-      /* N-dim bloc size at column position ib and jb */
-      tempnni = ib == Cnt-1 ? N-ib*Cnb : Cnb;
-      tempnnj = jb == Cnt-1 ? N-jb*Cnb : Cnb;
       INSERT_TASK_zswap(
-          tempmm, tempnni, tempnnj,
-          C(m, ib), C(m,jb), ldcm
+          tempmm, tempi, tempj, i % Cnb, j %Cnb,
+          C(m, ib), ldcm, 
+          C(m,jb), ldcm
       );
     }
     return 0;
@@ -134,30 +136,36 @@ int xkblas_zswap_async(
 
 /* gemm native pointer */
 static void (*dl_zswap)(
-    int* M, int* N, int* i, int* j,
-    Complex64_t *C, int* LDC ) = 0;
+    KBLAS_INT* N, Complex64_t *X, KBLAS_INT* incX, Complex64_t *Y, KBLAS_INT* incY 
+) = 0;
 
 
 /* CPU driver */
 extern void xkblas_zswap_native_(
-    int *M, int *N, int *i, int *j,
-    Complex64_t *C, int *LDC )
+    KBLAS_INT *M, KBLAS_INT *Ni, KBLAS_INT *Nj, KBLAS_INT *i, KBLAS_INT *j,
+    Complex64_t *A, KBLAS_INT *LDA,
+    Complex64_t *B, KBLAS_INT *LDB 
+)
 {
   if (dl_zswap ==0) xkblas_load_sym((void**)&dl_zswap,SYMBLAS_NAME(zswap));
-  dl_zswap( *N, C + *i * *LDC, 1, C + *j * *LDC, 1);
+  KBLAS_INT incOne=1;
+  dl_zswap( M, A + *i * *LDA, &incOne, B + *j * *LDB, &incOne);
 }
 
 extern int xkblas_zswap_native(
-    int M, int N, int i, int j,
-    Complex64_t *C, int LDC )
+    int M, int Ni, int Nj, 
+    int i, int j,
+    Complex64_t *A, int LDA,
+    Complex64_t *B, int LDB 
+)
 {
-  char trA = cblas2blas_op(transA);
-  char trB = cblas2blas_op(transB);
-  const KBLAS_INT iM = M;
-  const KBLAS_INT iN = N;
-  const KBLAS_INT i = i;
-  const KBLAS_INT j = j;
-  const KBLAS_INT iLDC = LDC;
-  xkblas_zswap_native_( &iM, &iN, &i, &j, C, &iLDC );
+  KBLAS_INT iM = M;
+  KBLAS_INT iNi = Ni;
+  KBLAS_INT iNj = Nj;
+  KBLAS_INT iI = i;
+  KBLAS_INT iJ = j;
+  KBLAS_INT iLDA = LDA;
+  KBLAS_INT iLDB = LDB;
+  xkblas_zswap_native_( &iM, &iNi, &iNj, &iI, &iJ, A, &iLDA, B, &iLDB );
   return 0;
 }
