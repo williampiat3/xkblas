@@ -54,7 +54,7 @@
   Please select the line defining your selection and comment the other line.
 */
 //#define KAAPI_USE_CUDA_DRIVER_API 1
-#define KAAPI_USE_CUDA_RUNTIME_API 1
+//#define KAAPI_USE_CUDA_RUNTIME_API 1
 
 #if (KAAPI_USE_CUDA_DRIVER_API!=0)&&(KAAPI_USE_CUDA_RUNTIME_API!=0)
 #  error "KAAPI_USE_CUDA_DRIVER_API and KAAPI_USE_CUDA_RUNTIME_API are defined. Please defined only ONE of the macro to use either the CUDA Driver xor the CUDA Runtime API."
@@ -198,6 +198,7 @@ typedef struct {
   cuda_cache_t* cache;
 #endif
   size_t counter[CUDA_MAX_COUNTERS];
+  cublasHandle_t    handle;
 } kaapi_device_cuda_t;
 
 /* IO stream with specific field for CUDA
@@ -231,7 +232,7 @@ typedef struct kaapi_cuda_io_stream_t {
 #endif
 #endif
 #endif
-  cublasHandle_t    handle;
+  //cublasHandle_t    handle;
 } kaapi_cuda_io_stream_t;
 
 /* number of used device for this run */
@@ -1014,11 +1015,12 @@ static void kaapi_cuda_init_cuda_stream(
     kaapi_assert_debug( thread_type == 0 );
     /*
      */
+#if 0
     cublasStatus_t cres = cublasCreate(&cios->handle);
     kaapi_assert(cres == CUBLAS_STATUS_SUCCESS);
     cres = cublasSetStream( cios->handle, cios->stream);
     kaapi_assert(cres == CUBLAS_STATUS_SUCCESS);
-
+#endif
 #if KAAPI_USE_TC
     /*
     */
@@ -1034,7 +1036,7 @@ static void kaapi_cuda_init_cuda_stream(
     kaapi_assert_debug( ((type == KAAPI_IO_STREAM_H2D) && (thread_type == 1)) 
                      || ((type == KAAPI_IO_STREAM_D2H) && (thread_type == 2)) );
 #endif
-    cios->handle = 0;
+    //cios->handle = 0;
   }
   
 }
@@ -1108,8 +1110,10 @@ static void cuda_stream_free(
 )
 {
   kaapi_cuda_io_stream_t* cios = (kaapi_cuda_io_stream_t*)ios;
+#if 0
   if (cios->handle)
     cublasDestroy(cios->handle);
+#endif
 
 #if CONFIG_USE_EVENT
   free(cios->end_events);
@@ -1654,10 +1658,12 @@ static int cuda_stream_decode_ioinstruction(
       kaapi_assert(res == CUDA_SUCCESS);
 #endif
 #endif
+      cublasStatus_t cres = cublasSetStream( device->handle, cios->stream);
+      kaapi_assert(cres == CUBLAS_STATUS_SUCCESS);
       kaapi_offload_device_execute_task(
         &device->inherited,
         op->task,
-        cios->handle
+        device->handle
       );
 #if CONFIG_SYNCHRONOUS_KERNEL
 #if KAAPI_USE_CUDA_DRIVER_API
@@ -2416,6 +2422,8 @@ KAAPI_PLUGIN_ENTRYPOINT(device_destroy)(kaapi_device_t* dev)
   fprintf(stdout, "cuda:%s: device %lu init\n", __FUNCTION__, (uintptr_t)device);
 #endif
   kaapi_localitydomain_destroy(device->inherited.ld);
+  if (device->handle)
+    cublasDestroy(device->handle);
   free(device->inherited.ld);
   free(device);
   return 0;
@@ -2584,7 +2592,11 @@ KAAPI_PLUGIN_ENTRYPOINT(device_init)(kaapi_device_t* dev)
   fprintf(stdout, "cuda:%s: cuda %d out\n", __FUNCTION__, dev->device_id);
 #endif
   kaapi_cuda_plugin_unlock();
+
+  cublasStatus_t cres = cublasCreate(&device->handle);
+  kaapi_assert(cres == CUBLAS_STATUS_SUCCESS);
 out:
+
   KAAPI_OFFLOAD_TRACE_OUT
   return err;
 }
@@ -2620,7 +2632,7 @@ KAAPI_CLASS_ENTRYPOINT int KAAPI_PLUGIN_ENTRYPOINT(device_commit)(kaapi_device_t
   kaapi_assert(ld !=0);
   ld->perfrank = cuda_count_perfrank-1;
   ld->affinity = (uint64_t*)malloc( sizeof(uint64_t)* ld->perfrank);
-  device->affinity = (uint64_t*)malloc( sizeof(uint64_t)* cuda_count_perfrank-1);
+  device->affinity = (uint64_t*)malloc( sizeof(uint64_t)* ld->perfrank );
   for (int i=0; i<cuda_count_perfrank-1; ++i)
   {
     ld->affinity[i] = 0;
@@ -2940,7 +2952,7 @@ KAAPI_PLUGIN_ENTRYPOINT(get_cublas_handle)(kaapi_device_t* dev)
 #if _PLUGIN_DEBUG
   fprintf(stdout, "cuda:%s: device %d cublas_handle\n", __FUNCTION__, dev->device_id);
 #endif
-  return device->inherited.handle;
+  return (void*)(uintptr_t)device->handle;
 }
 
 
