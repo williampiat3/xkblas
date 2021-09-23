@@ -71,8 +71,9 @@
 #endif
 
 /* To activate use of OCR data management. Should be the default when ok.
+BUG: if set to 0 / PIPELINE set to 0 => deadlock 
 */
-#define KAAPI_USE_OCR 0
+#define KAAPI_USE_OCR 1
 
 /* To activate or not the loadbalancing between GPUs
 */
@@ -81,7 +82,7 @@
 /* use pipeline to order task insertions, communications and kernel launchs
    else only the number of inserted tasks + pending tasks in the stream is limited
 */
-#define KAAPI_PIPELINE_GPUTASK 0
+#define KAAPI_PIPELINE_GPUTASK 1
 
 #if KAAPI_PIPELINE_GPUTASK
 /* reorder stream execution on GPU */
