@@ -1,4 +1,3 @@
-  double                    t3; /* time where callback returns or == t2 */
 /*
 ** Copyright 2009-2013,2018,2019 INRIA
 **

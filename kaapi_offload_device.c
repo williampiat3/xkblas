@@ -897,6 +897,7 @@ int kaapi_sched_idle_offload(
               }
             }
 #endif
+#endif
           }
         }
       }
