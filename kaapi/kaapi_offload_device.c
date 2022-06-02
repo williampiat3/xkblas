@@ -1126,8 +1126,10 @@ prepare_execute:
       )
       
 #if 1
+#if KAAPI_USE_STREAM_D2D
       err = kaapi_offload_stream_process_instruction(&device->stream, KAAPI_IO_STREAM_D2D);
       kaapi_assert_debug( (err == 0) || (err == EINPROGRESS));
+#endif
       err = kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_D2H );
       kaapi_assert_debug( (err == 0) || (err == EINPROGRESS));
       err = kaapi_offload_stream_process_instruction( &device->stream, KAAPI_IO_STREAM_H2D );

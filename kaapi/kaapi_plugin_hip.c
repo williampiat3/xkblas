@@ -654,6 +654,11 @@ static int cuda_memsync(kaapi_memory_device_t* dev, int begend)
   kaapi_device_cuda_t* device = (kaapi_device_cuda_t*)dev->device;
 #endif
   hipError_t res;
+#if KAAPI_DEBUG
+  int devid;
+  hipGetDevice(&devid);
+  kaapi_assert(devid == kaapi_device_ids[device->inherited.device_id]);
+#endif
   res = hipSetDevice(kaapi_device_ids[device->inherited.device_id]);
   CudaCheckError(res);
   res = hipDeviceSynchronize();
@@ -689,6 +694,11 @@ static size_t cuda_get_free_mem(kaapi_memory_device_t* dev)
   size_t free;
   size_t total;
   hipError_t res;
+#if KAAPI_DEBUG
+  int devid;
+  hipGetDevice(&devid);
+  kaapi_assert(devid == kaapi_device_ids[device->inherited.device_id]);
+#endif
   res = hipSetDevice(kaapi_device_ids[device->inherited.device_id]);
   CudaCheckError(res);
   res = hipMemGetInfo(&free, &total);
@@ -1069,12 +1079,13 @@ static int cuda_stream_decode_ioinstruction(
   kaapi_cuda_io_stream_t* cios = (kaapi_cuda_io_stream_t*)ios;
   hipError_t res = hipSuccess;
   hipStream_t* stream = 0;
-#if 1//KAAPI_DEBUG
+#if KAAPI_DEBUG
   int devid;
   hipGetDevice(&devid);
   kaapi_assert(devid == kaapi_device_ids[device->inherited.device_id]);
+#else
+  hipSetDevice(kaapi_device_ids[device->inherited.device_id]);
 #endif
-  //hipSetDevice(kaapi_device_ids[device->inherited.device_id]);
   uint8_t type; /* 1D, 2D */
 
   switch (instr->type)
@@ -1364,7 +1375,13 @@ static int cuda_stream_advance_pending(
 
   kaapi_device_cuda_t* device = (kaapi_device_cuda_t*)dev;
   hipError_t res;
-  //hipSetDevice(kaapi_device_ids[device->inherited.device_id]);
+#if KAAPI_DEBUG
+  int devid;
+  hipGetDevice(&devid);
+  kaapi_assert(devid == kaapi_device_ids[device->inherited.device_id]);
+#else
+  hipSetDevice(kaapi_device_ids[device->inherited.device_id]);
+#endif
 
   kaapi_cuda_io_stream_t* cios = (kaapi_cuda_io_stream_t*)ios;
   if (kaapi_io_stream_emptypending(ios))
@@ -1383,7 +1400,7 @@ static int cuda_stream_advance_pending(
 
   size_t len_p = kaapi_io_stream_sizepending(ios);
 
-#if 0 // best
+#if 0 // 
   int queue_max[4];
   queue_max[KAAPI_IO_STREAM_H2D]  = 9; 
   queue_max[KAAPI_IO_STREAM_KERN] = 2; //kaapi_default_param.cuda_conc_kernel; 

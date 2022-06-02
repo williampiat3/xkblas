@@ -173,9 +173,7 @@ const char* get_kaapi_info(void)
 #endif
          (int)KAAPI_HAVE_IO_THREADS,
 #if KAAPI_USE_CUDA_RUNTIME_API
-         "cuda runtime" 
-#elif KAAPI_USE_CUDA_DRIVER_API
-         "cuda driver" 
+         "cuda" 
 #elif KAAPI_USE_HIP
          "hip" 
 #endif 

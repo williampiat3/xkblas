@@ -1118,7 +1118,8 @@ int kaapi_team_attach(kaapi_team_t* team, kaapi_thread_t* thread, int idx)
   kaapi_ld_type_t ldtype = 0;
   if (ctxt->proctype == KAAPI_PROC_TYPE_CPU)
     ldtype = KAAPI_LD_NUMA;
-  else if (ctxt->proctype == KAAPI_PROC_TYPE_GPU)
+  else if ((ctxt->proctype == KAAPI_PROC_TYPE_CUDA)
+        || (ctxt->proctype == KAAPI_PROC_TYPE_HIP))
     ldtype = KAAPI_LD_GPU;
   else kaapi_assert(0);
 
