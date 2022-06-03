@@ -489,6 +489,8 @@ struct parallel_region_t {
   parallel_region_t()
    : fout(0), nproc(0)
   {}
+  virtual ~parallel_region_t() 
+  {}
 
   FILE* fout;
   char filename[128];
