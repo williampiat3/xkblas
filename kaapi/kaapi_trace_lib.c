@@ -200,6 +200,7 @@ int kaapi_event_get_name( int8_t evtno, int8_t kind, char* buffer, int ssize)
     break;
   };
   snprintf(buffer, ssize, "%s-%s", kaapi_event_name[evtno], kindstr );
+  return 0;
 }
 
 
@@ -264,7 +265,7 @@ size_t kaapi_perfctr_get_name_mask( kaapi_perf_idset_t  perfctr_idset, size_t si
         }
       }
 
-      s = snprintf(buffer, size,kaapi_tracelib_perfid_to_name( (kaapi_perf_id_t)cnt ));
+      s = snprintf(buffer, size, kaapi_tracelib_perfid_to_name( (kaapi_perf_id_t)cnt ));
       buffer += s;
       sep=',';
       if (size >s) size -= s;
@@ -447,7 +448,7 @@ static kaapi_perfctr_group_t kaapi_perfctr_group[] = {
             KAAPI_PERF_ID_MASK(KAAPI_PERF_ID_STEALREQ)|
             KAAPI_PERF_ID_MASK(KAAPI_PERF_ID_STEALREQOK)|
             KAAPI_PERF_ID_MASK(KAAPI_PERF_ID_STEALOP)|
-            KAAPI_PERF_ID_MASK(KAAPI_PERF_ID_TASKSTEAL),
+            KAAPI_PERF_ID_MASK(KAAPI_PERF_ID_TASKSTEAL)|
             KAAPI_PERF_ID_MASK(KAAPI_PERF_ID_SYNCINST),
     .mask_pertask = 0
   },

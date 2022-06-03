@@ -1978,11 +1978,13 @@ int kaapi_taskformat_finalize(void)
 int kaapi_taskmodule_init(void)
 {
   KAAPI_ATOMIC_WRITE(&_kaapi_thread_tid, 0);
+  return 0;
 }
 
 /*
 */
 int kaapi_taskmodule_finalize(void)
 {
+  return 0;
 }
 

@@ -216,7 +216,7 @@ struct kaapi_queue;
 
 
 /* ========================================================================= */
-/* Data type
+/* Data type                                                                 */
 /* ========================================================================= */
 
 /* steal request header */
@@ -341,7 +341,7 @@ typedef struct kaapi_stack_allocator {
 
 
 /* ========================================================================= */
-/* Thread representation in Kaapi
+/* Thread representation in Kaapi                                            */
 /* ========================================================================= */
 
 /* Thread context = private part of kaapi_thread_t

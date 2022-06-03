@@ -1568,7 +1568,7 @@ static int cuda_stream_process_pending(
 #  endif
           res = hipEventElapsedTime ( &status.gpu_delay, cios->start_events[idx], cios->end_events[idx] );
           if (res != hipSuccess) {
-            printf("   invalid Cuda event state at: %lu non fifo order ?\n", idx );
+            printf("   invalid Cuda event state at: %u non fifo order ?\n", idx );
             status.gpu_delay = 0;
             kaapi_assert(0);
           }
@@ -2274,6 +2274,7 @@ KAAPI_CLASS_ENTRYPOINT int KAAPI_PLUGIN_ENTRYPOINT(device_commit)(kaapi_device_t
   }
   pthread_mutex_unlock(&global_lock);
 #endif // CONFIG_USE_P2P
+  return 0;
 }
 
 
@@ -2333,7 +2334,7 @@ KAAPI_PLUGIN_ENTRYPOINT(device_finalize)(kaapi_device_t* dev)
   if (getenv("KAAPI_VERBOSE"))
   {
 # if KAAPI_USE_PERFCOUNTER
-    printf("%i, TASK: %li\n", device->inherited.device_id, dev->cnt_task);
+    printf("%i, TASK: %u\n", device->inherited.device_id, dev->cnt_task);
 # endif
     printf("%i, MEM : %li, %li\n", device->inherited.device_id, device->size_alloc, device->size_free);
     printf("%i, H2D : %li, %li\n", device->inherited.device_id, COUNTER_CNT_H2D, COUNTER_SIZE_H2D);
