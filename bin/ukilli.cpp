@@ -585,7 +585,7 @@ static void callback_main(
       { /* push */
         if (iter != the_parallel_region->container_task.end())
         {
-          printf("***Bad Push of new task: %p. Already exist !\n", task);
+          printf("***Bad Push of new task: %p. Already exist !\n", (void*)task);
           break;
         }
         ti = new task_info;
@@ -601,19 +601,19 @@ static void callback_main(
       else if (kind==1)
       { /* async start */
         if (iter == the_parallel_region->container_task.end())
-        { printf("***Unknown task: %p!\n", task); break; }
+        { printf("***Unknown task: %p!\n", (void*)task); break; }
         ti->t_async = event->date;
       }
       else if (kind==2)
       { /* start */
         if (iter == the_parallel_region->container_task.end())
-        { printf("***Unknown task: %p!\n", task); break; }
+        { printf("***Unknown task: %p!\n", (void*)task); break; }
         ti->t_start = event->date;
       }
       else if (kind==3)
       { /* stop */
         if (iter == the_parallel_region->container_task.end())
-        { printf("***Unknown task: %p!\n", task); break; }
+        { printf("***Unknown task: %p!\n", (void*)task); break; }
         ti->t_stop = event->date;
         the_parallel_region->flush( ti );
         the_parallel_region->container_task.erase( task );
@@ -669,7 +669,7 @@ static void callback_main(
       { /* push */
         if (iter != the_parallel_region->container_task_cpy.end())
         {
-          printf("***Bad Push of new task cpy: %p. Already exist !\n", taskid);
+          printf("***Bad Push of new task cpy: %p. Already exist !\n", (void*)taskid);
           break;
         }
         ti = new task_cpy;
@@ -691,13 +691,13 @@ static void callback_main(
       else if (kind==1)
       { /* begin */
         if (iter == the_parallel_region->container_task_cpy.end())
-        { printf("***Unkown task cpy: %p!\n", taskid); break; }
+        { printf("***Unkown task cpy: %p!\n", (void*)taskid); break; }
         ti->t_start = event->date;
       }
       else if (kind==2)
       { /* end */
         if (iter == the_parallel_region->container_task_cpy.end())
-        { printf("***Unkown task cpy: %p!\n", taskid); break; }
+        { printf("***Unkown task cpy: %p!\n", (void*)taskid); break; }
         ti->t_stop = event->date;
         the_parallel_region->flush( ti );
         the_parallel_region->container_task_cpy.erase( taskid );
@@ -743,7 +743,7 @@ static void callback_main(
       else if (kind==2)
       { /* end */
         if (iter == the_parallel_region->container_task_ker.end())
-        { fprintf(stdout, "***%i::%" PRIu64 " [end] Unknown task ker: %p\n", kid, event->date, taskid); break; }
+        { fprintf(stdout, "***%i::%" PRIu64 " [end] Unknown task ker: %p\n", kid, event->date, (void*)taskid); break; }
         ti->t_stop = event->date;
         the_parallel_region->flush( ti );
         the_parallel_region->container_task_ker.erase( taskid );

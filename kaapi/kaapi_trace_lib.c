@@ -265,7 +265,7 @@ size_t kaapi_perfctr_get_name_mask( kaapi_perf_idset_t  perfctr_idset, size_t si
         }
       }
 
-      s = snprintf(buffer, size, kaapi_tracelib_perfid_to_name( (kaapi_perf_id_t)cnt ));
+      s = snprintf(buffer, size, "%s", kaapi_tracelib_perfid_to_name( (kaapi_perf_id_t)cnt ));
       buffer += s;
       sep=',';
       if (size >s) size -= s;
