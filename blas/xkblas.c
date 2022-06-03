@@ -1364,7 +1364,7 @@ int xkblas_finalize(void)
   handle_cpublas = 0;
 
   kaapi_finalize();
-  return 0:
+  return 0;
 }
 
 
@@ -1926,9 +1926,12 @@ int xkblas_auto_map(
       );
     } break;
 
+    case KERN_SWAP:
+      break;
     case KERN_VOID:
       break;
   }
+  return 0;
 }
 
 
@@ -1977,7 +1980,7 @@ const char* get_xkblas_info(void)
   static int isinit = 0;
   if (isinit ==0)
     snprintf( buffer, 8192, 
-            "  TILE_SIZE: %i\n"
+            "  TILE_SIZE: %lu\n"
             "  MODE_MATH: %s\n",
          xkblas_get_param(),
          (xkblas_default_math == XKBLAS_TENSOR_OP_MATH ? "TensorCore" : "Default")
