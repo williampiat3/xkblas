@@ -941,7 +941,14 @@ kaapi_thread_t* kaapi_thread_bind(int proctype, size_t user_size)
   memset(&ctxt->perf_regs, 0, sizeof(ctxt->perf_regs));
 #endif
 #if KAAPI_USE_TRACELIB==1
+#  if 0
   memset(&ctxt->kproc, 0, sizeof(ctxt->kproc));
+#  else
+  { char* ptr = (char*)&ctxt->kproc;
+    for (int i=0; i<sizeof(ctxt->kproc); ++i)
+      ptr[i]=0;
+  }
+#  endif
 #endif
 
   if (0 != kaapi_queue_init(ctxt->queue, bloc0, QUEUE_DEFAULT_SIZE))

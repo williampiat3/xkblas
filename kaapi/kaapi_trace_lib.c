@@ -926,7 +926,15 @@ int kaapi_tracelib_thread_init(
   /* reuse team and per thread data. Init or re-init papi in the both case.
   */
   size_t size = sizeof(kaapi_tracelib_thread_t);
+#if 0
   memset( kproc, 0, size );
+#else
+  { char* ptr = (char*)kproc;
+    for (int i=0; i<size; ++i)
+      ptr[i]=0;
+  }
+#endif
+
   kproc->ctxt         = ctxt;
   kproc->kid          = kid;
   kproc->numaid       = numaid;
@@ -1313,7 +1321,7 @@ void kaapi_tracelib_task_end(
     KAAPI_EVENT_PUSH_PERFCTR(kproc, KAAPI_EVT_TASK_PERFCOUNTER, 1 /*end*/, task, &kproc->task_perfset, kproc->ctxt->perf_regs );
   }
 #endif
-  KAAPI_EVENT_PUSH3(kproc, KAAPI_EVT_TASK_EXEC, 3/*end */, task, 0, kproc->numaid );
+  KAAPI_EVENT_PUSH4(kproc, KAAPI_EVT_TASK_EXEC, 3/*end */, task, 0, kproc->numaid, 0 );
   kproc->task = parent;
 }
 
