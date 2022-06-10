@@ -904,14 +904,6 @@ static void xkblas_create_taskwriteback(
   /* OCR on the first parameter */
   kaapi_task_set_ld(task, KAAPI_TASK_OCR_PARAM, 0);
 
-#if KAAPI_DEBUG
-  kaapi_ldid_t ldid0 = kaapi_dsm_get_wish_distribution(
-      &kaapi_the_dsm,
-      xkblas_get_handle(Ah,m,n));
-  uint16_t ldid1 = xkblas_get_ld(Ah,m,n);
-  kaapi_assert( ldid0 == ldid1 );
-#endif
-
 #else
   uint16_t ldid = xkblas_get_ld(Ah,m,n);
   kaapi_task_set_ld(task, KAAPI_TASK_LD_BOUND, ldid);
