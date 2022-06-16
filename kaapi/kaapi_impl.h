@@ -45,7 +45,7 @@
 #ifndef KAAPI_USE_SLEEP
 #define KAAPI_SLEEP_DEVICETHREAD 1 /* default: activate a sleeping state for device thread [Yet experimental feature] */
 #else
-#define KAAPI_SLEEP_DEVICETHREAD KAAPI_USE_SLEEP /* else take the value of KAAPI_USE_SLEEP
+#define KAAPI_SLEEP_DEVICETHREAD KAAPI_USE_SLEEP /* else take the value of KAAPI_USE_SLEEP */
 #endif
 
 #ifndef KAAPI_USE_DYNLOADER
@@ -83,7 +83,7 @@ BUG: if set to 0 / PIPELINE set to 0 => deadlock
 
 #if KAAPI_PIPELINE_GPUTASK
 /* reorder stream execution on GPU */
-#define KAAPI_REORDER_TASK_EXEC 1
+#define KAAPI_REORDER_TASK_EXEC 0
 #endif
 
 /* do not use prefetch for successor task */
