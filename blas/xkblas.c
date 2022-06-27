@@ -1955,8 +1955,8 @@ int xkblas_auto_map(
     case KERN_HER2K:
     { 
 #if 0 // experimental
-      int dispatch = (Ah->mt*Ah->nt > 32* ngpu); 
-      printf("%s:: tid: %i, kid: %lu => dispatch: %i\n", __FUNCTION__, ctxt->kctxt->tid, ctxt->kctxt->kid, dispatch);
+      int dispatch =0; (Ah->mt*Ah->nt > 32* ngpu); 
+      //printf("%s:: tid: %i, kid: %lu => dispatch: %i\n", __FUNCTION__, ctxt->kctxt->tid, ctxt->kctxt->kid, dispatch);
       if (dispatch)
 #endif
       {
@@ -1986,6 +1986,11 @@ int xkblas_auto_map(
       else 
       {
         int GPU= KAAPI_ATOMIC_INCR(&count_call);
+        //xkblas_map_2Dblock_cyclic(
+        //  1, CblasColMajor,
+        //  Ah->M, Ah->N, Ah->addr, Ah->ld, Ah->eltsize,
+        //  Blkm, Blkn, Gm, Gn, 0
+        //);
         xkblas_map_all(
           1, CblasColMajor,
           Ah->M, Ah->N, Ah->addr, Ah->ld, Ah->eltsize,
