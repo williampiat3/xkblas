@@ -1955,7 +1955,40 @@ int xkblas_auto_map(
     case KERN_HER2K:
     { 
 #if 0 // experimental
-      int dispatch =0; (Ah->mt*Ah->nt > 32* ngpu); 
+      int underloaded = 0;
+      int iimin = 0;
+      int GPU=0;
+      float sum = 0.0;
+      { /* compute #ngpu underloaded and the index of gpu that has minimal load */
+        int ngpu= kaapi_localitydomain_count(KAAPI_LD_GPU);
+        float load[ngpu];
+        int min = INT_MAX;
+        int iimin = 0;
+        for (int i=0; i<ngpu; ++i)
+        {
+          kaapi_localitydomain_t* ld = kaapi_localitydomain_get_bytype(KAAPI_LD_GPU,i);
+          if (ld !=0)
+          {
+            load[i] = ld->device->pendingtasks;
+            //load[i] = ld->device->flops_tasks;
+            sum += (float)load[i];
+            int l = load[i];
+            if (l < min)
+            {
+              min = l;
+              iimin = i;
+            }
+          }
+        }
+        sum /= (float)ngpu;
+        for (int i=0; i<ngpu; ++i)
+        {
+           if (load[i] <= 0.5*sum) ++underloaded;
+        }
+      }
+      int dispatch = (underloaded >= 0.5*ngpu); //dispatch =0; (Ah->mt*Ah->nt > 32* ngpu); 
+      if (dispatch ==0) GPU = iimin; //GPU= KAAPI_ATOMIC_INCR(&count_call);
+ printf("%i:: [dispatch] kernel: %i, avrg load: %f, dispatch: %i, iff==0, GPU= %i\n", ctxt->kctxt->kid, kernel, sum, dispatch, GPU);
       //printf("%s:: tid: %i, kid: %lu => dispatch: %i\n", __FUNCTION__, ctxt->kctxt->tid, ctxt->kctxt->kid, dispatch);
       if (dispatch)
 #endif
@@ -1985,7 +2018,6 @@ int xkblas_auto_map(
 #if 0
       else 
       {
-        int GPU= KAAPI_ATOMIC_INCR(&count_call);
         //xkblas_map_2Dblock_cyclic(
         //  1, CblasColMajor,
         //  Ah->M, Ah->N, Ah->addr, Ah->ld, Ah->eltsize,
