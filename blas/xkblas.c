@@ -1416,7 +1416,7 @@ int xkblas_finalize(void)
 
 /*
 */
-#if 1//KAAPI_DEBUG
+#if KAAPI_DEBUG
 size_t cnt_activated_handle = 0;
 size_t count = 0;
 size_t id_sync = 0;
@@ -1954,7 +1954,8 @@ int xkblas_auto_map(
     case KERN_HERK:
     case KERN_HER2K:
     { 
-#if 0 // experimental
+#define EXP_LO 0
+#if EXP_L0 // experimental
       int underloaded = 0;
       int iimin = 0;
       int GPU=0;
@@ -2015,7 +2016,7 @@ int xkblas_auto_map(
           Blkm, Blkn, Gm, Gn, 0
         );
       }
-#if 0
+#if EXP_LO
       else 
       {
         //xkblas_map_2Dblock_cyclic(
