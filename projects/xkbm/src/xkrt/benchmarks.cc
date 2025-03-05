@@ -339,8 +339,7 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
         ++nallocs;
         chunks.push_back(alloc_chunk_t(ptr, size));
 
-        if (0)
-        // if (rand() % 4 == 0)
+        if (rand() % 4 == 0)
         {
             alloc_chunk_t chunk = chunks.front();
             chunks.pop_front();
@@ -371,7 +370,6 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
         "with `%s` resident bytes (=%.1lf%% occupancy) - with `%s` per alloc and `%s` per free in average",
         b1, nallocs, nfree, b2, resident/(double)meminfo->capacity*100.0, b3, b4
     );
-
     runtime.team_critical_end(team);
 
     return NULL;
