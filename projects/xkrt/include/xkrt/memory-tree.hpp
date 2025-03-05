@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:45 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/04 20:45:29 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 00:09:47 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -32,6 +32,8 @@
 # include <algorithm>  // std::sort
 # include <cstdint>
 # include <functional>
+
+# include <aml/higher/allocator.h>
 
 /*
  *  Set to '1' to enable the following heuristic :
@@ -80,8 +82,8 @@ class KMemoryForward {
         /* the task that requested the forward */
         task_t * task;
 
-        /* dst chunk */
-        xkrt_area_chunk_t * chunk;
+        /* dst chunk - chunk->user_data is the number of replicates that uses that chunk */
+        struct aml_allocator_chunk * chunk;
 
         /* the dst device */
         xkrt_device_global_id_t device_global_id;
@@ -93,7 +95,7 @@ class KMemoryForward {
 
         KMemoryForward(
             task_t * task,
-            xkrt_area_chunk_t * chunk,
+            struct aml_allocator_chunk * chunk,
             xkrt_device_global_id_t device_global_id,
             memory_replicate_view_t & view
         ) :
@@ -116,7 +118,7 @@ class KMemoryReplicateAllocationView {
     public:
 
         /* the device memory chunk */
-        xkrt_area_chunk_t * chunk;
+        struct aml_allocator_chunk * chunk;
 
         /* the address of that view in [allocation, allocation + allocation->size[ */
         memory_replicate_view_t view;
@@ -135,7 +137,7 @@ class KMemoryReplicateAllocationView {
     public:
 
         KMemoryReplicateAllocationView(
-            xkrt_area_chunk_t * chunk,
+            struct aml_allocator_chunk * chunk,
             const uintptr_t addr,
             const size_t ld
         ) :
@@ -143,7 +145,7 @@ class KMemoryReplicateAllocationView {
             view(addr, ld),
             awaiting()
         {
-            ++(chunk->use_counter);
+            ++(chunk->user_data);
         }
 
         virtual ~KMemoryReplicateAllocationView() {}
@@ -271,7 +273,7 @@ class KMemoryBlock {
                     // warning: 'ld' here depends on the allocation itself
                     const INTERVAL_DIFF_TYPE_T offset   = d[ACCESS_CUBE_ROW_DIM] + d[ACCESS_CUBE_COL_DIM] * inheriting_allocation->view.ld * sizeof_type;
                     const uintptr_t begin_addr          = (uintptr_t) ((INTERVAL_DIFF_TYPE_T) inheriting_allocation->view.addr + offset);
-                    assert(begin_addr >= inheriting_allocation->chunk->device_ptr);
+                    assert(begin_addr >= (uintptr_t)inheriting_allocation->chunk->ptr);
 
                     # pragma message(TODO "This memory is currently leaked when 'invalidate' is called")
                     MemoryReplicateAllocationView * allocation = new MemoryReplicateAllocationView(inheriting_allocation->chunk, begin_addr, inheriting_allocation->view.ld);
@@ -344,7 +346,7 @@ class KMemoryTreeNodeSearch {
                 memory_replicate_view_t src_view;
 
                 /* the source chunk for that partite */
-                xkrt_area_chunk_t * src_chunk;
+                struct aml_allocator_chunk * src_chunk;
 
                 /* true if this block is already being fetched by a concurrent read access */
                 bool must_fetch;
@@ -431,7 +433,7 @@ class KMemoryTreeNodeSearch {
                 std::vector<Partite> partites;
 
                 /* the dst chunk onto the device, where all partites should write disjointly */
-                xkrt_area_chunk_t * chunk;
+                struct aml_allocator_chunk * chunk;
 
             public:
                 Partition() : partites(), chunk(nullptr) {}
@@ -541,7 +543,7 @@ class KMemoryTreeNodeSearch {
         ///////////////////////////////////////////
         // used if type == SEARCH_AWAITING //
         ///////////////////////////////////////////
-        xkrt_area_chunk_t * chunk;
+        struct aml_allocator_chunk * chunk;
         struct {
             std::vector<task_t *> tasks;
             std::vector<MemoryForward> forwards;
@@ -592,7 +594,7 @@ class KMemoryTreeNodeSearch {
        }
 
        void
-       prepare_search_awaiting(xkrt_area_chunk_t * chunk)
+       prepare_search_awaiting(struct aml_allocator_chunk * chunk)
        {
            this->chunk = chunk;
            this->type = SEARCH_AWAITING;
@@ -757,7 +759,7 @@ class KMemoryTree : public KHPTree<K, KMemoryTreeNodeSearch<K>, CUT>, public Loc
             memory_replicate_view_t src_view;
 
             /* mark 'fetched' all the tasks awaiting on that allocation */
-            xkrt_area_chunk_t * dst_chunk;
+            struct aml_allocator_chunk * dst_chunk;
 
             /* dst device id */
             xkrt_device_global_id_t dst_device_global_id;
@@ -819,7 +821,7 @@ class KMemoryTree : public KHPTree<K, KMemoryTreeNodeSearch<K>, CUT>, public Loc
             fetch_t * fetch,
             task_t * task
         ) {
-            LOGGER_DEBUG("task `%s` fetched `%p`", task->label, (void *) fetch->dst_chunk->device_ptr);
+            LOGGER_DEBUG("task `%s` fetched `%p`", task->label, (void *) fetch->dst_chunk->ptr);
             __task_fetched(1, task, runtime->task_submit, fetch->dst_device_global_id, task);
         }
 
@@ -844,7 +846,7 @@ class KMemoryTree : public KHPTree<K, KMemoryTreeNodeSearch<K>, CUT>, public Loc
             assert(fetch_idx >= 0 && fetch_idx < list->n);
 
             fetch_t * fetch = list->fetches + fetch_idx;
-            LOGGER_DEBUG("Fetch completed for allocation `%p`", (void *) fetch->dst_chunk->device_ptr);
+            LOGGER_DEBUG("Fetch completed for allocation `%p`", (void *) fetch->dst_chunk->ptr);
 
             fetch_callback_task(runtime, fetch, task);
 
@@ -1157,7 +1159,7 @@ class KMemoryTree : public KHPTree<K, KMemoryTreeNodeSearch<K>, CUT>, public Loc
                         assert(allocation);
 
                         /* if only this block uses the allocation */
-                        if (allocation->chunk->use_counter == 1)
+                        if (allocation->chunk->user_data == 1)
                         {
                             LOGGER_WARN("Evicted a block of size %zu MB", allocation->chunk->size/1024/1024);
                             this->runtime->memory_device_deallocate(device_global_id, allocation->chunk);
@@ -1191,7 +1193,7 @@ class KMemoryTree : public KHPTree<K, KMemoryTreeNodeSearch<K>, CUT>, public Loc
             this->foreach_node_until(f, NULL);
         }
 
-        inline xkrt_area_chunk_t *
+        inline struct aml_allocator_chunk *
         fetch_access_allocate(
             access_t * access,
             xkrt_device_global_id_t device_global_id
@@ -1203,14 +1205,17 @@ class KMemoryTree : public KHPTree<K, KMemoryTreeNodeSearch<K>, CUT>, public Loc
             # pragma message(TODO "Can we manage row/col major in a better way ? hardcoded col major here for cuda")
             const size_t size = access->host_view.m * access->host_view.n * access->host_view.sizeof_type;
 
-            xkrt_area_chunk_t * chunk = nullptr;
+            struct aml_allocator_chunk * chunk = nullptr;
             int retry_cnt = 0;
 
             do {
 
                 chunk = this->runtime->memory_device_allocate(device_global_id, size);
                 if (chunk)
+                {
+                    chunk->user_data = 0;
                     return chunk;
+                }
 
                 // TODO : polling is risky here, because it may take a lock on the
                 // memory tree, and 'xkrt_memory_allocate' is called within a
@@ -1232,7 +1237,7 @@ class KMemoryTree : public KHPTree<K, KMemoryTreeNodeSearch<K>, CUT>, public Loc
             access_t * access,
             xkrt_device_global_id_t device_global_id,
             Partition & partition,
-            xkrt_area_chunk_t * chunk
+            struct aml_allocator_chunk * chunk
         ) {
             assert(chunk);
 
@@ -1260,7 +1265,7 @@ class KMemoryTree : public KHPTree<K, KMemoryTreeNodeSearch<K>, CUT>, public Loc
                 assert(d[ACCESS_CUBE_COL_DIM] >= 0);
 
                 const uintptr_t offset = d[ACCESS_CUBE_ROW_DIM] + d[ACCESS_CUBE_COL_DIM]*ld*sizeof_type;
-                const uintptr_t begin_addr = chunk->device_ptr + offset;
+                const uintptr_t begin_addr = (uintptr_t)chunk->ptr + offset;
 
                 MemoryReplicate & replicate = partite.block->replicates[device_global_id];
                 const uint8_t allocation_view_id = replicate.nallocations++;
@@ -1275,7 +1280,7 @@ class KMemoryTree : public KHPTree<K, KMemoryTreeNodeSearch<K>, CUT>, public Loc
         }
 
         /* look for a continuous allocation that can store 'access' for the given partition */
-        inline xkrt_area_chunk_t *
+        inline struct aml_allocator_chunk *
         fetch_access_find_allocation_continuous(
             const access_t * access,
             xkrt_device_global_id_t device_global_id,
@@ -1338,7 +1343,7 @@ next_view:
             assert(this->is_locked());
 
             /* lookfor a continuous allocation already existing for that access block partitioning */
-            xkrt_area_chunk_t * chunk = this->fetch_access_find_allocation_continuous(access, device_global_id, partition);
+            struct aml_allocator_chunk * chunk = this->fetch_access_find_allocation_continuous(access, device_global_id, partition);
             if (chunk == nullptr)
             {
                 /* no continuous allocation found, make a new one */
@@ -1789,7 +1794,7 @@ next_view:
                         MemoryReplicateAllocationView * allocation_view = replicate.allocations[i];
                         const INTERVAL_DIFF_TYPE_T offset = (k == ACCESS_CUBE_ROW_DIM) ? da : (da * allocation_view->view.ld * this->sizeof_type);
                         allocation_view->view.addr += offset;
-                        assert(allocation_view->view.addr >= allocation_view->chunk->device_ptr);
+                        assert(allocation_view->view.addr >= (uintptr_t)allocation_view->chunk->ptr);
                     }
                 }
             }

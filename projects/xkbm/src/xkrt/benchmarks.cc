@@ -313,7 +313,7 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
     runtime.team_critical_begin(team);
     while (1)
     {
-        const size_t size = 512 * 1024 + rand() % (8 * 1024 * 1024);
+        const size_t size = 512 * 1024 + (rand() % (128 * 1024 * 1024));
         void * ptr;
 
         uint64_t t0 = xkrt_get_nanotime();

@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/04 17:34:56 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 00:03:01 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -23,6 +23,9 @@ xkrt_device_t::memory_reset_on(int area_idx)
 {
     xkrt_area_t * area = &(this->memories[area_idx].area);
 
+    LOGGER_FATAL("Impl me");
+
+    # if 0
     # pragma message(TODO "This is leaking")
     xkrt_area_chunk_t * chunk0 = (xkrt_area_chunk_t *) malloc(sizeof(xkrt_area_chunk_t));
     assert(chunk0);
@@ -31,6 +34,7 @@ xkrt_device_t::memory_reset_on(int area_idx)
 
     XKRT_STATS_INCR(this->stats.memory.freed, this->stats.memory.allocated.currently);
     XKRT_STATS_SET (this->stats.memory.allocated.currently, 0);
+    # endif
 }
 
 void
@@ -48,6 +52,9 @@ xkrt_device_t::memory_set_chunk0(
 ) {
     xkrt_area_t * area = &(this->memories[area_idx].area);
 
+    LOGGER_FATAL("Impl me");
+
+    # if 0
     area->chunk0.device_ptr    = device_ptr;
     area->chunk0.size          = size;
     area->chunk0.state         = XKRT_ALLOC_CHUNK_STATE_FREE;
@@ -57,95 +64,15 @@ xkrt_device_t::memory_set_chunk0(
     area->chunk0.use_counter   = 0;
 
     this->memory_reset_on(area_idx);
+    # endif
 }
 
 void
 xkrt_device_t::memory_deallocate(xkrt_area_chunk_t * chunk)
 {
-    assert(chunk->area_idx >= 0);
-    assert(chunk->area_idx < this->nmemories);
-    xkrt_area_t * area = &(this->memories[chunk->area_idx].area);
-
-    bool delete_chunk = false;
-    XKRT_MUTEX_LOCK(area->lock);
-    {
-        chunk->state = XKRT_ALLOC_CHUNK_STATE_FREE;
-        chunk->use_counter = 0;
-
-        /* can we merge chunk into next_chunk ? */
-        xkrt_area_chunk_t * next_chunk = chunk->next;
-        if (next_chunk && next_chunk->state == XKRT_ALLOC_CHUNK_STATE_FREE)
-        {
-            next_chunk->prev = chunk->prev;
-            if (chunk->prev)
-                chunk->prev->next = next_chunk;
-            next_chunk->size += chunk->size;
-            assert(next_chunk->device_ptr > chunk->device_ptr);
-            next_chunk->device_ptr = chunk->device_ptr;
-            delete_chunk = true;
-        }
-
-        xkrt_area_chunk_t * prev_chunk = chunk->prev;
-        if (prev_chunk)
-        {
-            /*  if prev_chunk is a free chunk and 'delete_chunk' is true,
-             *  then we have to merge prev and next */
-            if (prev_chunk->state == XKRT_ALLOC_CHUNK_STATE_FREE)
-            {
-                if (delete_chunk)
-                {
-                    assert(prev_chunk->device_ptr < chunk->device_ptr);
-                    assert(prev_chunk->device_ptr < next_chunk->device_ptr);
-
-                    prev_chunk->size += next_chunk->size;
-                    prev_chunk->next = next_chunk->next;
-                    if (next_chunk->next)
-                        next_chunk->next->prev = prev_chunk;
-                    prev_chunk->freelink = next_chunk->freelink;
-                    free(next_chunk);
-                }
-                else
-                {
-                    /* merge chunk into prev_chunk */
-                    assert(prev_chunk->device_ptr < chunk->device_ptr);
-                    prev_chunk->next = chunk->next;
-                    if (chunk->next)
-                        chunk->next->prev = prev_chunk;
-                    prev_chunk->size += chunk->size;
-                    delete_chunk = true;
-                }
-            }
-            else if (!delete_chunk)
-            {
-                /* free_chunk_list is ordered by increasing adress: search form prev the previous bloc */
-                while (prev_chunk && prev_chunk->state != XKRT_ALLOC_CHUNK_STATE_FREE)
-                    prev_chunk = prev_chunk->prev;
-
-                if (!prev_chunk)
-                {
-                    chunk->freelink = area->free_chunk_list;
-                    area->free_chunk_list = chunk;
-                }
-                else
-                {
-                    chunk->freelink = prev_chunk->freelink;
-                    prev_chunk->freelink = chunk;
-                }
-            }
-        }
-        else if (!delete_chunk)
-        {
-            chunk->freelink = area->free_chunk_list;
-            area->free_chunk_list = chunk;
-        }
-    }
-    XKRT_MUTEX_UNLOCK(area->lock);
-
+    LOGGER_FATAL("Impl me");
     XKRT_STATS_INCR(this->stats.memory.freed, chunk->size);
     XKRT_STATS_DECR(this->stats.memory.allocated.currently, chunk->size);
-
-    if (delete_chunk)
-        free(chunk);
 }
 
 xkrt_area_chunk_t *
@@ -156,82 +83,18 @@ xkrt_device_t::memory_allocate_on(const size_t user_size, int area_idx)
     assert(area_idx < this->nmemories);
     xkrt_area_t * area = &(this->memories[area_idx].area);
 
-    /* align data */
     const size_t size = (user_size + 7UL) & ~7UL;
-    xkrt_area_chunk_t * curr;
 
-    XKRT_MUTEX_LOCK(area->lock);
+    LOGGER_FATAL("Impl me");
+
+
+    if (1)
     {
-        /* best fit strategy */
-        curr = area->free_chunk_list;
-
-        xkrt_area_chunk_t * prevfree = NULL;
-        size_t min_size = 0;
-        xkrt_area_chunk_t * min_size_curr = NULL;
-        xkrt_area_chunk_t * min_size_prevfree = NULL;
-
-        while (curr)
-        {
-            size_t curr_size = curr->size;
-            if (curr_size >= size)
-            {
-                if ((min_size_curr == 0) || (min_size > curr_size))
-                {
-                    min_size = curr_size;
-                    min_size_curr = curr;
-                    min_size_prevfree = prevfree;
-                }
-            }
-            prevfree = curr;
-            curr = curr->freelink;
-        }
-
-        /* and the winner is min_size_curr ! */
-        curr = min_size_curr;
-        prevfree = min_size_prevfree;
-
-        /* split chunk */
-        if ((curr != NULL) && (min_size - size >= (size_t)(0.5*(double)size)))
-        {
-            size_t curr_size = curr->size;
-            xkrt_area_chunk_t * remainder = (xkrt_area_chunk_t *) malloc(sizeof(xkrt_area_chunk_t));
-            remainder->device_ptr   = size + curr->device_ptr;
-            remainder->size         = (curr_size - size);
-            remainder->state        = XKRT_ALLOC_CHUNK_STATE_FREE;
-            remainder->use_counter  = 0;
-            remainder->prev         = curr;
-            remainder->next         = curr->next;
-            remainder->freelink     = curr->freelink;
-
-            /* link remainder segment after curr */
-            if (curr->next)
-                curr->next->prev = remainder;
-            curr->next = remainder;
-            curr->size = size;
-            curr->freelink = remainder;
-        }
-
-        if (curr != NULL)
-        {
-            if (prevfree)
-                prevfree->freelink = curr->freelink;
-            else
-                area->free_chunk_list = curr->freelink;
-            curr->state = XKRT_ALLOC_CHUNK_STATE_ALLOCATED;
-            curr->freelink = NULL;
-        }
-    }
-
-    XKRT_MUTEX_UNLOCK(area->lock);
-
-    if (curr)
-    {
-        curr->area_idx = area_idx;
         XKRT_STATS_INCR(this->stats.memory.allocated.total,       size);
         XKRT_STATS_INCR(this->stats.memory.allocated.currently,   size);
     }
 
-    return curr;
+    return NULL;
 
 }
 

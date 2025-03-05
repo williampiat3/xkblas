@@ -167,6 +167,16 @@ if (STRICT)
     endif()
 endif()
 
+# AML
+option(USE_AML "Whether to use AML" ON)
+if (USE_AML)
+    find_package(AML REQUIRED)
+    find_package(EXCIT REQUIRED)
+    include_directories("${AML_INCLUDE_DIRS}")
+    include_directories("${EXCIT_INCLUDE_DIRS}")
+    target_link_libraries(${XKRT} PRIVATE ${AML_LIBRARIES} ${EXCIT_LIBRARIES})
+endif()
+
 ################
 # Sub projects #
 ################
