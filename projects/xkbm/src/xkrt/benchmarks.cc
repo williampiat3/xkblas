@@ -281,8 +281,16 @@ static benchmark_node_t kernel_launch_latency = {
 typedef enum    alloc_mode_t
 {
     SYSTEM,
+    RUNTIME,
     DRIVER
 }               alloc_mode_t;
+
+typedef struct  alloc_chunk_t
+{
+    void * ptr;
+    size_t size;
+    alloc_chunk_t(void * ptr, size_t size) : ptr(ptr), size(size) {}
+}               alloc_chunk_t;
 
 template<alloc_mode_t mode>
 static void *
@@ -301,7 +309,7 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
     const int area_idx = 0;
     const xkrt_device_memory_info_t * meminfo = device->memories + area_idx;
 
-    std::list<std::pair<void *, size_t>> allocs;
+    std::list<alloc_chunk_t> chunks;
 
     size_t total_allocated = 0;
     size_t resident = 0;
@@ -317,7 +325,7 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
         void * ptr;
 
         uint64_t t0 = xkrt_get_nanotime();
-        if constexpr(mode == SYSTEM)
+        if constexpr(mode == RUNTIME)
             ptr = runtime.memory_device_allocate(device_global_id, size);
         else
             ptr = driver->f_memory_device_allocate(device_global_id, size, area_idx);
@@ -329,26 +337,26 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
         total_allocated += size;
         resident += size;
         ++nallocs;
-        allocs.push_back(std::pair<void *, size_t>(ptr, size));
+        chunks.push_back(alloc_chunk_t(ptr, size));
 
         if (rand() % 4 == 0)
         {
-            std::pair<void *, size_t> alloc = allocs.front();
-            allocs.pop_front();
+            alloc_chunk_t chunk = chunks.front();
+            chunks.pop_front();
             uint64_t t0 = xkrt_get_nanotime();
-            if constexpr(mode == SYSTEM)
+            if constexpr(mode == RUNTIME)
                 runtime.memory_device_deallocate(device_global_id, (xkrt_area_chunk_t *) ptr);
             else
-                driver->f_memory_device_deallocate(device_global_id, alloc.first, alloc.second, area_idx);
+                driver->f_memory_device_deallocate(device_global_id, chunk.ptr, chunk.size, area_idx);
             uint64_t tf = xkrt_get_nanotime();
             time_free += (tf - t0);
             ++nfree;
-            resident -= alloc.second;
+            resident -= chunk.size;
         }
     }
 
     if constexpr(mode == DRIVER)
-        for (auto & alloc : allocs)
+        for (auto & chunk : chunks)
             driver->f_memory_device_deallocate(device_global_id, alloc.first, alloc.second, area_idx);
     runtime.memory_device_deallocate_all(device_global_id);
 

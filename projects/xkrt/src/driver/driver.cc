@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 00:03:59 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 16:27:01 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -238,12 +238,8 @@ xkrt_driver_deinit(xkrt_drivers_t * drivers, uint8_t driver_type)
         for (int i = 0 ; i < driver->ndevices_commited ; ++i)
         {
             xkrt_device_t * device = driver->devices[i];
-            for (int j = 0 ; j < device->nmemories ; ++j)
-            {
-                xkrt_area_t * area = &(device->memories[j].area);
-                LOGGER_FATAL("impl me");
+            device->memory_reset();
                 // driver->f_memory_device_deallocate(device->driver_id, (void *) area->chunk0.device_ptr, area->chunk0.size, j);
-            }
         }
     }
     else

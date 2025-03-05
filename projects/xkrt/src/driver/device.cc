@@ -5,36 +5,35 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 00:03:01 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 16:40:30 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
 /* ************************************************************************** */
 
 # include <xkrt/driver/device.hpp>
-# include <type_traits>
+# include <aml/higher/allocator.h>
 
 //////////////////////
 // MEMORY MANAGMENT //
 //////////////////////
 
-void
-xkrt_device_t::memory_reset_on(int area_idx)
+static inline struct aml_allocator *
+get_allocator(xkrt_device_t * device, int memory_idx)
 {
-    xkrt_area_t * area = &(this->memories[area_idx].area);
+    assert(memory_idx >= 0);
+    assert(memory_idx < device->nmemories);
+    return device->memories[memory_idx].aml.allocator;
+}
 
-    LOGGER_FATAL("Impl me");
-
-    # if 0
-    # pragma message(TODO "This is leaking")
-    xkrt_area_chunk_t * chunk0 = (xkrt_area_chunk_t *) malloc(sizeof(xkrt_area_chunk_t));
-    assert(chunk0);
-    memcpy(chunk0, &(area->chunk0), sizeof(xkrt_area_chunk_t));
-    area->free_chunk_list = chunk0;
+void
+xkrt_device_t::memory_reset_on(int memory_idx)
+{
+    struct aml_allocator * allocator = get_allocator(this, memory_idx);
+    aml_allocator_wipe(allocator);
 
     XKRT_STATS_INCR(this->stats.memory.freed, this->stats.memory.allocated.currently);
     XKRT_STATS_SET (this->stats.memory.allocated.currently, 0);
-    # endif
 }
 
 void
@@ -45,66 +44,36 @@ xkrt_device_t::memory_reset(void)
 }
 
 void
-xkrt_device_t::memory_set_chunk0(
-    uintptr_t device_ptr,
-    size_t size,
-    int area_idx
-) {
-    xkrt_area_t * area = &(this->memories[area_idx].area);
-
-    LOGGER_FATAL("Impl me");
-
-    # if 0
-    area->chunk0.device_ptr    = device_ptr;
-    area->chunk0.size          = size;
-    area->chunk0.state         = XKRT_ALLOC_CHUNK_STATE_FREE;
-    area->chunk0.prev          = NULL;
-    area->chunk0.next          = NULL;
-    area->chunk0.freelink      = NULL;
-    area->chunk0.use_counter   = 0;
-
-    this->memory_reset_on(area_idx);
-    # endif
-}
-
-void
-xkrt_device_t::memory_deallocate(xkrt_area_chunk_t * chunk)
+xkrt_device_t::memory_deallocate(struct aml_allocator_chunk * chunk)
 {
-    LOGGER_FATAL("Impl me");
+    LOGGER_FATAL("Impl me - main issue is we are missing the allocator here");
     XKRT_STATS_INCR(this->stats.memory.freed, chunk->size);
     XKRT_STATS_DECR(this->stats.memory.allocated.currently, chunk->size);
 }
 
-xkrt_area_chunk_t *
-xkrt_device_t::memory_allocate_on(const size_t user_size, int area_idx)
+struct aml_allocator_chunk *
+xkrt_device_t::memory_allocate_on(const size_t user_size, int memory_idx)
 {
-    /* retrieve area */
-    assert(area_idx >= 0);
-    assert(area_idx < this->nmemories);
-    xkrt_area_t * area = &(this->memories[area_idx].area);
+    struct aml_allocator * allocator = get_allocator(this, memory_idx);
+    struct aml_allocator_chunk * chunk = aml_allocator_alloc_chunk(allocator, user_size);
+    assert(chunk);
 
-    const size_t size = (user_size + 7UL) & ~7UL;
-
-    LOGGER_FATAL("Impl me");
-
-
-    if (1)
+    if (chunk)
     {
-        XKRT_STATS_INCR(this->stats.memory.allocated.total,       size);
-        XKRT_STATS_INCR(this->stats.memory.allocated.currently,   size);
+        XKRT_STATS_INCR(this->stats.memory.allocated.total,     chunk->size);
+        XKRT_STATS_INCR(this->stats.memory.allocated.currently, chunk->size);
     }
 
-    return NULL;
-
+    return chunk;
 }
 
-xkrt_area_chunk_t *
+struct aml_allocator_chunk *
 xkrt_device_t::memory_allocate(const size_t user_size)
 {
     /* Heuristic: allocate on device's memory with increasing index order */
     for (int i = 0 ; i < this->nmemories ; ++i)
     {
-        xkrt_area_chunk_t * chunk = this->memory_allocate_on(user_size, i);
+        struct aml_allocator_chunk * chunk = this->memory_allocate_on(user_size, i);
         if (chunk)
             return chunk;
     }
@@ -117,7 +86,7 @@ xkrt_device_t::memory_allocate(const size_t user_size)
 
 void
 xkrt_device_t::offloader_init(
-    xkrt_stream_t * (*f_stream_create)(xkrt_device_t * device, xkrt_stream_type_t type, xkrt_stream_instruction_counter_t capacity)
+    xkrt_stream_t * (*f_stream_create)(xkrt_device_t *, xkrt_stream_type_t, xkrt_stream_instruction_counter_t)
 ) {
     assert(f_stream_create);
 

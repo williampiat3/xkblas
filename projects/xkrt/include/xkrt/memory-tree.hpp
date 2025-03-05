@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:45 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 00:09:47 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 16:39:13 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -25,7 +25,6 @@
 # include <xkrt/sync/lockable.hpp>
 
 # include <xkrt/runtime.h>              // this should gtfo
-# include <xkrt/memory/area.h>          // this should gtfo
 # include <xkrt/driver/driver.h>        // this should gtfo
 # include <xkrt/task/task.hpp>          // this should gtfo
 
@@ -33,7 +32,7 @@
 # include <cstdint>
 # include <functional>
 
-# include <aml/higher/allocator.h>
+# include <aml/higher/allocator.h>      // this should gtfo
 
 /*
  *  Set to '1' to enable the following heuristic :

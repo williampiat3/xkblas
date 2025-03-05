@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:43 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/01 00:04:04 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 17:07:19 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -29,6 +29,9 @@
 # include <hwloc/levelzero.h>
 # include <hwloc/glibc-sched.h>
 
+# include <aml/area/ze.h>
+# include <xkrt/logger/logger-aml.h>
+
 # include <cassert>
 # include <cstdio>
 # include <cstdint>
@@ -43,7 +46,7 @@
 static ze_driver_handle_t   ze_drivers[XKRT_DEVICES_MAX];
 static ze_context_handle_t  ze_contextes[XKRT_DEVICES_MAX];
 
-static xkrt_device_ze_t DEVICES[XKRT_DEVICES_MAX];
+static xkrt_device_ze_t DEVICES[XKRT_DEVICES_MAX] = {};
 static uint32_t ze_n_devices = 0;
 
 static xkrt_device_ze_t *
@@ -701,6 +704,19 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_info)(int device_driver_id, xkrt_device_mem
     {
         info[i].capacity = device->memory.ze_properties[i].totalSize;
         strncpy(info[i].name, device->memory.ze_properties[i].name, MIN(sizeof(device->memory.ze_properties[i].name), sizeof(info[i].name)));
+        const ze_device_mem_alloc_flag_t device_flags = ZE_DEVICE_MEM_ALLOC_FLAG_BIAS_CACHED;
+        const int ordinal = i;
+        const size_t alignment = 4 * sizeof(double);
+        AML_SAFE_CALL(
+            aml_area_ze_device_create(
+                &info->aml.area,
+                device->ze_device,
+                ordinal,
+                device_flags,
+                alignment,
+                AML_AREA_ZE_MMAP_DEVICE_FLAGS
+            )
+        );
     }
 }
 

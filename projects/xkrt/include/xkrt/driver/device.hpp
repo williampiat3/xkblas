@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/02/28 01:01:00 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 16:58:31 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -20,10 +20,11 @@
 # include <xkrt/driver/driver-type.h>
 # include <xkrt/driver/thread.hpp>
 # include <xkrt/logger/todo.h>
-# include <xkrt/memory/area.h>
 # include <xkrt/memory/cache-line-size.hpp>
 # include <xkrt/sync/mutex.h>
 # include <xkrt/task/task.hpp>
+
+# include <aml.h>
 
 typedef enum    xkrt_device_state_t : uint8_t
 {
@@ -47,10 +48,21 @@ typedef struct  xkrt_device_memory_info_t
     /* memory name */
     char name[32];
 
-    /* the area of that memory */
-    xkrt_area_t area;
+    /* the area+allocator of that memory */
+    struct {
+        struct aml_area *area;
+        struct aml_allocator *allocator;
+    } aml;
+
+    /* chunk0 given by the driver to allocate memory */
+    struct {
+        size_t size;
+        void * device_ptr;
+    } chunk0;
 
 }               xkrt_device_memory_info_t;
+
+typedef struct aml_allocator_chunk xkrt_area_chunk_t;
 
 /* A device virtualize a ressource with its one address space and
    a communication stream between host and the ressource */

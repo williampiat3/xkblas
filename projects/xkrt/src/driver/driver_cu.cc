@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:43 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/04 21:46:59 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 17:09:15 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -34,13 +34,16 @@
 # include <hwloc/cuda.h>
 # include <hwloc/glibc-sched.h>
 
+# include <aml/area/cuda.h>
+# include <xkrt/logger/logger-aml.h>
+
 # include <cassert>
 # include <cstdio>
 # include <cstdint>
 # include <cerrno>
 
 /* number of used device for this run */
-static xkrt_device_cu_t DEVICES[XKRT_DEVICES_MAX];
+static xkrt_device_cu_t DEVICES[XKRT_DEVICES_MAX] = {};
 
 static inline xkrt_device_t *
 device_get(int device_driver_id)
@@ -292,14 +295,20 @@ XKRT_DRIVER_ENTRYPOINT(memory_unified_deallocate)(int device_driver_id, void * p
 }
 
 static void
-XKRT_DRIVER_ENTRYPOINT(memory_device_info)(int device_driver_id, xkrt_device_memory_info_t info[XKRT_DEVICES_MAX], int * nmemories)
+XKRT_DRIVER_ENTRYPOINT(memory_device_info)(int device_driver_id, xkrt_device_memory_info_t infos[XKRT_DEVICES_MAX], int * nmemories)
 {
     cu_set_context(device_driver_id);
 
+    const int memory_index = 0;
+    xkrt_device_memory_info_t * info = infos + memory_index;
+    strncpy(info->name, "(null)", sizeof(info->name));
+
     size_t free, total;
     CU_SAFE_CALL(cuMemGetInfo(&free, &total));
-    info[0].capacity = total;
-    strncpy(info[0].name, "(null)", sizeof(info[0].name));
+    info->capacity = total;
+
+    AML_SAFE_CALL(aml_area_cuda_create(&info->aml.area, device_driver_id, AML_AREA_CUDA_FLAG_DEFAULT));
+
     *nmemories = 1;
 }
 

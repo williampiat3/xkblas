@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 00:04:14 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 16:59:32 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -29,6 +29,8 @@
 # include <cassert>
 # include <cstring>
 # include <cerrno>
+
+# include <aml/higher/buddy.h>
 
 # pragma message(TODO "Move these initializer into class member functions")
 
@@ -191,16 +193,26 @@ xkrt_device_thread_main(void * vruntime, xkrt_driver_type_t driver_type, uint8_t
     assert(driver->f_memory_device_info);
     driver->f_memory_device_info(device->driver_id, device->memories, &device->nmemories);
     assert(device->nmemories > 0);
+
     for (int i = 0 ; i < device->nmemories ; ++i)
     {
         xkrt_device_memory_info_t * info = device->memories + i;
         LOGGER_INFO("Found memory `%s` of capacity %zuGB", info->name, info->capacity/(size_t)1e9);
 
-        const size_t size = (size_t) ((double)info->capacity * (double)(runtime->conf.device.gpu_mem_percent / 100.0));
-
+        assert(info->aml.area);
         assert(driver->f_memory_device_allocate);
-        const void * device_ptr = driver->f_memory_device_allocate(device->driver_id, size, i);
-        device->memory_set_chunk0((uintptr_t) device_ptr, size, i);
+        assert(driver->f_memory_device_deallocate);
+
+        /* create allocator */
+        struct aml_area_mmap_options *opts = NULL;
+        aml_allocator_buddy_create(&info->aml.allocator, info->aml.area, opts);
+
+        /* give memory to the allocator */
+        size_t size = (size_t) ((double)info->capacity * (double)(runtime->conf.device.gpu_mem_percent / 100.0));
+        void * device_ptr = aml_area_mmap(info->aml.area, size, opts);
+        aml_allocator_give(info->aml.allocator, device_ptr, size);
+        info->chunk0.size = size;
+        info->chunk0.device_ptr = device_ptr;
     }
 
     assert(device->state == XKRT_DEVICE_STATE_CREATE);

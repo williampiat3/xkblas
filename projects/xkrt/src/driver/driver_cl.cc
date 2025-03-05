@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:43 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/01 00:03:55 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 17:17:06 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -29,6 +29,11 @@
 # include <CL/cl.h>
 # include <hwloc/opencl.h>
 # include <hwloc/glibc-sched.h>
+
+# if 0 /* opencl issue with aml install */
+# include <aml/area/opencl.h>
+# include <xkrt/logger/logger-aml.h>
+# endif
 
 # include <cassert>
 # include <cstdio>
@@ -54,7 +59,7 @@ static_assert((uintptr_t)(VIRT_MEM_ORIGIN + VIRT_MEM_PER_DEVICE_MAX * XKRT_DEVIC
 static cl_platform_id cl_platforms[XKRT_DEVICES_MAX];
 static cl_device_id cl_devices[XKRT_DEVICES_MAX];
 
-static xkrt_device_cl_t DEVICES[XKRT_DEVICES_MAX];
+static xkrt_device_cl_t DEVICES[XKRT_DEVICES_MAX] = {};
 static cl_uint cl_n_devices = 0;
 
 static xkrt_device_cl_t *
@@ -673,14 +678,24 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_allocate)(int device_driver_id, const size_
 }
 
 static void
-XKRT_DRIVER_ENTRYPOINT(memory_device_info)(int device_driver_id, xkrt_device_memory_info_t info[XKRT_DEVICES_MAX], int * nmemories)
+XKRT_DRIVER_ENTRYPOINT(memory_device_info)(int device_driver_id, xkrt_device_memory_info_t infos[XKRT_DEVICES_MAX], int * nmemories)
 {
     xkrt_device_cl_t * device = device_cl_get(device_driver_id);
 
+    const int memory_index = 0;
+    xkrt_device_memory_info_t * info = infos + memory_index;
+    strncpy(info->name, "(null)", sizeof(info->name));
+
     cl_ulong max_mem_alloc_size;
     CL_SAFE_CALL(clGetDeviceInfo(device->cl.id, CL_DEVICE_MAX_MEM_ALLOC_SIZE, sizeof(cl_ulong), &max_mem_alloc_size, NULL));
-    info[0].capacity = (size_t) max_mem_alloc_size;
-    strncpy(info[0].name, "(null)", sizeof(info[0].name));
+    info->capacity = (size_t) max_mem_alloc_size;
+
+    # if 0 /* opencl issue with aml install */
+    const cl_svm_mem_flags flags = CL_MEM_READ_WRITE;
+    const cl_uint alignment = 4 * sizeof(double);
+    AML_SAFE_CALL(aml_area_opencl_svm_create(&info->aml.area, device->cl.context, flags, alignment));
+    # endif
+
     *nmemories = 1;
 }
 
