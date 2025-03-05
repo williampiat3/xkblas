@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 16:58:31 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 17:53:32 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -25,6 +25,7 @@
 # include <xkrt/task/task.hpp>
 
 # include <aml.h>
+# include <aml/higher/allocator.h>
 
 typedef enum    xkrt_device_state_t : uint8_t
 {
@@ -57,7 +58,7 @@ typedef struct  xkrt_device_memory_info_t
     /* chunk0 given by the driver to allocate memory */
     struct {
         size_t size;
-        void * device_ptr;
+        uintptr_t device_ptr;
     } chunk0;
 
 }               xkrt_device_memory_info_t;
@@ -115,7 +116,7 @@ typedef struct  xkrt_device_t
     int nmemories;
 
     /* allocate memory on a specific area */
-    xkrt_area_chunk_t * memory_allocate_on(const size_t size, int area_idx);
+    xkrt_area_chunk_t * memory_allocate_on(const size_t size, int memory_index);
 
     /* allocate memory */
     xkrt_area_chunk_t * memory_allocate(const size_t size);
@@ -123,14 +124,17 @@ typedef struct  xkrt_device_t
     /* deallocate the given chunk */
     void memory_deallocate(xkrt_area_chunk_t * chunk);
 
+    /* deallocate the given chunk */
+    void memory_deallocate_on(xkrt_area_chunk_t * chunk, int memory_index);
+
     /* free all memory of every area of that device, resetting their state to chunk0 */
     void memory_reset(void);
 
     /* free all memory of the given area of that device, resetting their state to chunk0 */
-    void memory_reset_on(int area_idx);
+    void memory_reset_on(int memory_index);
 
     /* set chunk0 of an area */
-    void memory_set_chunk0(uintptr_t device_ptr, size_t size, int area_idx);
+    void memory_set_chunk0(uintptr_t device_ptr, size_t size, int memory_index);
 
     ///////////////////////
     // STREAM MANAGEMENT //

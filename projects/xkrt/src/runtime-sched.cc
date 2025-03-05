@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 16:59:32 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 17:58:33 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -207,12 +207,17 @@ xkrt_device_thread_main(void * vruntime, xkrt_driver_type_t driver_type, uint8_t
         struct aml_area_mmap_options *opts = NULL;
         aml_allocator_buddy_create(&info->aml.allocator, info->aml.area, opts);
 
+        # if 0
         /* give memory to the allocator */
         size_t size = (size_t) ((double)info->capacity * (double)(runtime->conf.device.gpu_mem_percent / 100.0));
         void * device_ptr = aml_area_mmap(info->aml.area, size, opts);
         aml_allocator_give(info->aml.allocator, device_ptr, size);
         info->chunk0.size = size;
-        info->chunk0.device_ptr = device_ptr;
+        info->chunk0.device_ptr = (uintptr_t) device_ptr;
+        # else
+        info->chunk0.size = 0;
+        info->chunk0.device_ptr = 0;
+        # endif
     }
 
     assert(device->state == XKRT_DEVICE_STATE_CREATE);

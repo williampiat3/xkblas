@@ -305,9 +305,9 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
     assert(driver->f_memory_device_allocate);
     assert(driver->f_memory_device_deallocate);
 
-    // TODO : update if the device has more than 1x physical
-    const int area_idx = 0;
-    const xkrt_device_memory_info_t * meminfo = device->memories + area_idx;
+    // TODO : update if the device has more than 1x memory
+    const int memory_index = 0;
+    const xkrt_device_memory_info_t * meminfo = device->memories + memory_index;
 
     std::list<alloc_chunk_t> chunks;
 
@@ -326,9 +326,9 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
 
         uint64_t t0 = xkrt_get_nanotime();
         if constexpr(mode == RUNTIME)
-            ptr = runtime.memory_device_allocate(device_global_id, size);
-        else
-            ptr = driver->f_memory_device_allocate(device_global_id, size, area_idx);
+            ptr = device->memory_allocate_on(size, memory_index);
+        else if constexpr(mode == DRIVER)
+            ptr = driver->f_memory_device_allocate(device_global_id, size, memory_index);
         uint64_t tf = xkrt_get_nanotime();
         time_alloc += (tf - t0);
         if (ptr == NULL)
@@ -339,15 +339,16 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
         ++nallocs;
         chunks.push_back(alloc_chunk_t(ptr, size));
 
-        if (rand() % 4 == 0)
+        if (0)
+        // if (rand() % 4 == 0)
         {
             alloc_chunk_t chunk = chunks.front();
             chunks.pop_front();
             uint64_t t0 = xkrt_get_nanotime();
             if constexpr(mode == RUNTIME)
-                runtime.memory_device_deallocate(device_global_id, (xkrt_area_chunk_t *) ptr);
-            else
-                driver->f_memory_device_deallocate(device_global_id, chunk.ptr, chunk.size, area_idx);
+                device->memory_deallocate_on((xkrt_area_chunk_t *) ptr, memory_index);
+            else if constexpr(mode == DRIVER)
+                driver->f_memory_device_deallocate(device_global_id, chunk.ptr, chunk.size, memory_index);
             uint64_t tf = xkrt_get_nanotime();
             time_free += (tf - t0);
             ++nfree;
@@ -357,8 +358,8 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
 
     if constexpr(mode == DRIVER)
         for (auto & chunk : chunks)
-            driver->f_memory_device_deallocate(device_global_id, alloc.first, alloc.second, area_idx);
-    runtime.memory_device_deallocate_all(device_global_id);
+            driver->f_memory_device_deallocate(device_global_id, chunk.ptr, chunk.size, memory_index);
+    device->memory_reset_on(memory_index);
 
     char b1[32], b2[32], b3[32], b4[32];
     xkrt_metric_byte(b1, sizeof(b1), total_allocated);
@@ -366,10 +367,12 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
     xkrt_metric_time(b3, sizeof(b3), nallocs == 0 ? 0 : time_alloc / nallocs);
     xkrt_metric_time(b4, sizeof(b4), nfree == 0 ? 0 : time_free / nfree);
     LOGGER_INFO(
-        "Allocated `%s` bytes in `%zu` allocs until first allocation failing "
+        "Allocated `%s` bytes in `%zu` allocs and `%zu` free until first allocation failed "
         "with `%s` resident bytes (=%.1lf%% occupancy) - with `%s` per alloc and `%s` per free in average",
-        b1, nallocs, b2, resident/(double)meminfo->capacity*100.0, b3, b4
+        b1, nallocs, nfree, b2, resident/(double)meminfo->capacity*100.0, b3, b4
     );
+
+    runtime.team_critical_end(team);
 
     return NULL;
 }
@@ -389,7 +392,7 @@ alloc_device_run(xkrt_team_t * team, int tid)
     assert(driver->f_memory_device_deallocate);
 
     // TODO : update if the device get more memory
-    const int area_idx = 0;
+    const int memory_index = 0;
 
     runtime.team_critical_begin(team);
     for (int iter = 0 ; iter < time_alloc.niters ; ++iter)
@@ -403,10 +406,10 @@ alloc_device_run(xkrt_team_t * team, int tid)
             {
                 uint64_t t0 = xkrt_get_nanotime();
                 {
-                    if constexpr(mode == SYSTEM)
+                    if constexpr(mode == RUNTIME)
                         ptr = runtime.memory_device_allocate(device_global_id, size);
-                    else
-                        ptr = driver->f_memory_device_allocate(device_global_id, size, area_idx);
+                    else if constexpr(mode == DRIVER)
+                        ptr = driver->f_memory_device_allocate(device_global_id, size, memory_index);
 
                     if (ptr == NULL)
                         break ;
@@ -421,10 +424,10 @@ alloc_device_run(xkrt_team_t * team, int tid)
             {
                 uint64_t t0 = xkrt_get_nanotime();
                 {
-                    if constexpr(mode == SYSTEM)
+                    if constexpr(mode == RUNTIME)
                         runtime.memory_device_deallocate(device_global_id, (xkrt_area_chunk_t *) ptr);
-                    else
-                        driver->f_memory_device_deallocate(device_global_id, ptr, size, area_idx);
+                    else if constexpr(mode == DRIVER)
+                        driver->f_memory_device_deallocate(device_global_id, ptr, size, memory_index);
                 }
                 uint64_t tf = xkrt_get_nanotime();
                 time_dealloc.set(i, iter, tf - t0);
@@ -456,10 +459,10 @@ static benchmark_node_t allocation_device_driver_fragmented = {
     .run = foreach_device_checkmem<alloc_device_run_fragmented<DRIVER>>
 };
 
-static benchmark_node_t allocation_device_system_fragmented = {
+static benchmark_node_t allocation_device_runtime_fragmented = {
     .name = "runtime-fragmented",
     .desc = "Time to allocate/deallocate device memory through the runtime custom allocator that overrides driver's allocator - with random accesses",
-    .run = foreach_device_checkmem<alloc_device_run_fragmented<SYSTEM>>
+    .run = foreach_device_checkmem<alloc_device_run_fragmented<RUNTIME>>
 };
 
 static benchmark_node_t allocation_device_driver = {
@@ -468,10 +471,10 @@ static benchmark_node_t allocation_device_driver = {
     .run = foreach_device_checkmem<alloc_device_run<DRIVER>>
 };
 
-static benchmark_node_t allocation_device_system = {
+static benchmark_node_t allocation_device_runtime = {
     .name = "runtime",
     .desc = "Time to allocate/deallocate device memory through the runtime custom allocator that overrides driver's allocator",
-    .run = foreach_device_checkmem<alloc_device_run<SYSTEM>>
+    .run = foreach_device_checkmem<alloc_device_run<RUNTIME>>
 };
 
 ////////////////
@@ -708,9 +711,9 @@ mem_transfer_run_d2d(xkrt_team_t * team, int tid)
                                 &runtime,
                                 src_device_global_id,
                                 dst_device_global_id,
-                                dst_chunk->device_ptr + c * chunk_size,
+                                (uintptr_t)dst_chunk->ptr + c * chunk_size,
                                 src_device_global_id,
-                                src_chunk->device_ptr + c * chunk_size,
+                                (uintptr_t)src_chunk->ptr + c * chunk_size,
                                 chunk_size
                             );
                         }
@@ -831,10 +834,10 @@ mem_transfer_run(xkrt_team_t * team, int tid)
         // do the transfer //
         /////////////////////
 
-        const xkrt_device_global_id_t src_device_global_id  = (direction == H2D) ? HOST_DEVICE_GLOBAL_ID : device_global_id;
-        const uintptr_t               src_device_mem        = (direction == H2D) ? (uintptr_t) host_mem  : chunk->device_ptr;
-        const xkrt_device_global_id_t dst_device_global_id  = (direction == H2D) ? device_global_id      : HOST_DEVICE_GLOBAL_ID;
-        const uintptr_t               dst_device_mem        = (direction == H2D) ? chunk->device_ptr     : (uintptr_t) host_mem;
+        const xkrt_device_global_id_t src_device_global_id  = (direction == H2D) ? HOST_DEVICE_GLOBAL_ID  : device_global_id;
+        const uintptr_t               src_device_mem        = (direction == H2D) ? (uintptr_t) host_mem   : (uintptr_t) chunk->ptr;
+        const xkrt_device_global_id_t dst_device_global_id  = (direction == H2D) ? device_global_id       : HOST_DEVICE_GLOBAL_ID;
+        const uintptr_t               dst_device_mem        = (direction == H2D) ? (uintptr_t) chunk->ptr : (uintptr_t) host_mem;
 
         // only 1 device at a time
         runtime.team_critical_begin(team);
@@ -986,9 +989,9 @@ xkrt_benchmark_push(benchmark_node_t * parent)
 
     LINK(allocation, allocation_device);
     LINK(allocation_device, allocation_device_driver);
-    LINK(allocation_device, allocation_device_system);
+    LINK(allocation_device, allocation_device_runtime);
     LINK(allocation_device, allocation_device_driver_fragmented);
-    LINK(allocation_device, allocation_device_system_fragmented);
+    LINK(allocation_device, allocation_device_runtime_fragmented);
 
     LINK(transfer, h2d);
     LINK(transfer, d2h);

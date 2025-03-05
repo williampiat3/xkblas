@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 16:40:30 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/05 17:56:56 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -44,11 +44,18 @@ xkrt_device_t::memory_reset(void)
 }
 
 void
-xkrt_device_t::memory_deallocate(struct aml_allocator_chunk * chunk)
+xkrt_device_t::memory_deallocate_on(struct aml_allocator_chunk * chunk, int memory_idx)
 {
-    LOGGER_FATAL("Impl me - main issue is we are missing the allocator here");
+    struct aml_allocator * allocator = get_allocator(this, memory_idx);
+    aml_allocator_free_chunk(allocator, chunk);
     XKRT_STATS_INCR(this->stats.memory.freed, chunk->size);
     XKRT_STATS_DECR(this->stats.memory.allocated.currently, chunk->size);
+}
+
+void
+xkrt_device_t::memory_deallocate(struct aml_allocator_chunk * chunk)
+{
+    this->memory_deallocate_on(chunk, 0);
 }
 
 struct aml_allocator_chunk *
@@ -56,7 +63,6 @@ xkrt_device_t::memory_allocate_on(const size_t user_size, int memory_idx)
 {
     struct aml_allocator * allocator = get_allocator(this, memory_idx);
     struct aml_allocator_chunk * chunk = aml_allocator_alloc_chunk(allocator, user_size);
-    assert(chunk);
 
     if (chunk)
     {
@@ -70,14 +76,7 @@ xkrt_device_t::memory_allocate_on(const size_t user_size, int memory_idx)
 struct aml_allocator_chunk *
 xkrt_device_t::memory_allocate(const size_t user_size)
 {
-    /* Heuristic: allocate on device's memory with increasing index order */
-    for (int i = 0 ; i < this->nmemories ; ++i)
-    {
-        struct aml_allocator_chunk * chunk = this->memory_allocate_on(user_size, i);
-        if (chunk)
-            return chunk;
-    }
-    return NULL;
+    return this->memory_allocate_on(user_size, 0);
 }
 
 ///////////////////////
