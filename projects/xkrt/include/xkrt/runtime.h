@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:43 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/04 20:44:46 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/06 05:36:04 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -14,15 +14,13 @@
 #ifndef __XKRT_RUNTIME_H__
 # define __XKRT_RUNTIME_H__
 
-# include <xkrt/logger/todo.h>
-# pragma message(TODO "split this file in two with public/private interfaces - moving public interfaces to 'xkrt.h'")
-
 # include <xkrt/conf/conf.h>
 # include <xkrt/driver/driver.h>
 # include <xkrt/thread/thread.h>
 # include <xkrt/memory/coherency-controller.hpp>
 # include <xkrt/router-random.hpp>
 # include <xkrt/sync/spinlock.h>
+# include <xkrt/task/task.hpp>
 
 # include <hwloc.h>
 
@@ -62,6 +60,9 @@ typedef struct  xkrt_runtime_t
 
     /* get a memory controller for the given ld/type size */
     MemoryCoherencyController * get_or_insert_memory_controller(const size_t ld, const size_t sizeof_type);
+
+    /* hwloc topology, read only, initialized at init */
+    hwloc_topology_t topology;
 
     //////////////////////////////////////////////////////////////////////////////////////////////
     // UTILITIES FOR THE MEMORY COHERENCY TREE - THIS SHOULD GTFO AND BE ABSTRACTED IN THE TREE //
@@ -164,7 +165,8 @@ typedef struct  xkrt_runtime_t
     void team_create(xkrt_team_t * team);
 
     /* wait until all threads called the barrier */
-    void team_barrier(xkrt_team_t * team);
+    template<bool worksteal = false>
+    void team_barrier(xkrt_team_t * team, xkrt_thread_t * thread = NULL);
 
     /* wait until all threads finished and destroy the team */
     void team_join(xkrt_team_t * team);
@@ -206,6 +208,16 @@ void xkrt_device_thread_main(void * vruntime, xkrt_driver_type_t driver_type, ui
 void xkrt_device_task_execute(
     xkrt_runtime_t * runtime,
     xkrt_device_t * device,
+    task_t * task
+);
+
+/* enqueue the task in the thread of the team */
+void xkrt_team_thread_task_enqueue(xkrt_runtime_t * runtime, xkrt_team_t * team, xkrt_thread_t * thread, task_t * task);
+
+/* submit a task to the given device */
+void xkrt_device_task_submit(
+    xkrt_runtime_t * runtime,
+    xkrt_device_global_id_t device_global_id,
     task_t * task
 );
 

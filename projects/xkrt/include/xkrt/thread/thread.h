@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <rpereira@anl.gov>                     .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2025/02/19 19:23:47 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/04 04:10:39 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/06 06:58:09 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL 2.1                                                      */
 /*                                                                            */
@@ -15,14 +15,18 @@
 #  define __XKRT_THREAD_H__
 
 #  include <xkrt/consts.h>
+#  include <xkrt/sync/spinlock.h>
+#  include <xkrt/task/task.hpp>
+#  include <xkrt/thread/deque.hpp>
 
 #  include <pthread.h>
+#  include <atomic>
 
 /* thread states */
 typedef enum    xkrt_thread_state_t
 {
-    XKRT_THREAD_UNINITIALIZED,
-    XKRT_THREAD_INITIALIZED
+    XKRT_THREAD_UNINITIALIZED   = 0,
+    XKRT_THREAD_INITIALIZED     = 1
 }               xkrt_thread_state_t;
 
 struct xkrt_team_node_t;
@@ -30,8 +34,18 @@ struct xkrt_team_node_t;
 /* a thread */
 typedef struct  xkrt_thread_t
 {
+    /* the thread state, use for synchronizing */
     xkrt_thread_state_t state;
+
+    /* the pthread */
     pthread_t pthread;
+
+    /* the thread tid */
+    int tid;
+
+    /* the thread deque */
+    xkrt_deque_t<task_t *, 4096> deque;
+
 }               xkrt_thread_t;
 
 //  NOTES
@@ -112,7 +126,7 @@ struct xkrt_team_t;
 typedef struct  xkrt_team_desc_t
 {
     // routine that will be executed by each thread
-    void * (*routine)(struct xkrt_team_t * team, int tid);
+    void * (*routine)(struct xkrt_team_t * team, struct xkrt_thread_t * thread);
 
     // user arguments
     void * args;
@@ -137,6 +151,7 @@ typedef struct  xkrt_team_t
 
         // threads
         xkrt_thread_t * threads;
+        int nthreads;
 
         // barrier
         struct {

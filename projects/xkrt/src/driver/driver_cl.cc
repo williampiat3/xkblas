@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:43 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 17:17:06 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/06 15:34:49 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -282,6 +282,20 @@ XKRT_DRIVER_ENTRYPOINT(device_info)(int device_driver_id)
 ////////////
 // STREAM //
 ////////////
+
+static int
+XKRT_DRIVER_ENTRYPOINT(stream_suggest)(
+    int device_driver_id,
+    xkrt_stream_type_t stype
+) {
+    switch (stype)
+    {
+        case (XKRT_STREAM_TYPE_KERN):
+            return 8;
+        default:
+            return 2;
+    }
+}
 
 static int
 XKRT_DRIVER_ENTRYPOINT(stream_instruction_launch)(
@@ -754,6 +768,7 @@ XKRT_DRIVER_ENTRYPOINT(create_driver)(void)
 
     REGISTER(device_cpuset);
 
+    REGISTER(stream_suggest);
     REGISTER(stream_create);
     REGISTER(stream_delete);
 

@@ -5,14 +5,14 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 17:53:32 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/06 15:34:04 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
 /* ************************************************************************** */
 
-#ifndef __DEVICE_HPP__
-# define __DEVICE_HPP__
+#ifndef __XKRT_DEVICE_HPP__
+# define __XKRT_DEVICE_HPP__
 
 # include <stdint.h>    /* uint64_t */
 
@@ -151,6 +151,7 @@ typedef struct  xkrt_device_t
 
     /* initialize the offloader */
     void offloader_init(
+        int (*f_stream_suggest)(int device_driver_id, xkrt_stream_type_t type),
         xkrt_stream_t * (*f_stream_create)(xkrt_device_t * device, xkrt_stream_type_t type, xkrt_stream_instruction_counter_t capacity)
     );
 
@@ -337,4 +338,4 @@ typedef struct  xkrt_device_t
     }
 }               xkrt_device_t;
 
-#endif /* __DEVICE_HPP__ */
+#endif /* __XKRT_DEVICE_HPP__ */

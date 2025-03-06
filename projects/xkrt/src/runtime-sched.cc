@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 21:01:04 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/06 15:35:03 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -25,6 +25,7 @@
 # include <xkrt/logger/todo.h>
 # include <xkrt/sync/mem.h>
 # include <xkrt/stats/stats.h>
+# include <xkrt/task/task.hpp>
 
 # include <cassert>
 # include <cstring>
@@ -99,7 +100,7 @@ xkrt_device_prepare_task(
         }
 
         /* decrease the task 'fetching' counter to detect early-fetch completion */
-        __task_fetched(1, task, xkrt_device_task_execute, runtime, device, task);
+        __task_fetched(1, task, xkrt_device_task_execute, runtime, device);
         /* else the task will be launched in a callback while all accesses were fetched */
     }
     else
@@ -185,7 +186,7 @@ xkrt_device_thread_main(void * vruntime, xkrt_driver_type_t driver_type, uint8_t
     LOGGER_INFO("%s", driver->f_device_info(device_driver_id));
 
     // initialize offloader
-    device->offloader_init(driver->f_stream_create);
+    device->offloader_init(driver->f_stream_suggest, driver->f_stream_create);
 
     /* init memory */
 
@@ -525,7 +526,6 @@ xkrt_runtime_t::wait_device(xkrt_device_global_id_t device_global_id)
 //////////
 
 // TODO : remove these, and use threads instead
-
 void
 xkrt_runtime_t::task_submit(
     const xkrt_device_global_id_t device_global_id,
@@ -535,19 +535,23 @@ xkrt_runtime_t::task_submit(
     xkrt_device_task_execute(this, device, task);
 }
 
-static inline void
-enqueue(void * vargs, task_t * task)
-{
-    xkrt_runtime_submit_task((xkrt_runtime_t *) vargs, task);
+/* submit a task to the given device */
+void
+xkrt_device_task_submit(
+    xkrt_runtime_t * runtime,
+    xkrt_device_global_id_t device_global_id,
+    task_t * task
+) {
+    runtime->task_submit(device_global_id, task);
 }
 
 void
 xkrt_runtime_t::task_commit(task_t * task)
 {
-    Thread * thread = Thread::self();
-    assert(thread);
+    Thread * tls = Thread::self();
+    assert(tls);
 
-    thread->commit<enqueue>(this, task);
+    tls->commit(task, xkrt_runtime_submit_task, this);
 }
 
 void
@@ -570,52 +574,13 @@ xkrt_runtime_t::task_complete(task_t * task)
     __task_complete(task, xkrt_runtime_submit_task, this);
 }
 
-int
-xkrt_runtime_t::task_schedule(void)
-{
-
-    return 0;
-}
-
 void
-xkrt_runtime_t::task_wait(void)
-{
-    Thread * thread = Thread::self();
-    assert(thread);
-
-    # define WAIT    do { if (thread->current_task->cc.load(std::memory_order_relaxed) == 0) return ; } while (0)
-    # define WAIT2   do { WAIT   ; WAIT   ; } while (0)
-    # define WAIT4   do { WAIT2  ; WAIT2  ; } while (0)
-    # define WAIT8   do { WAIT4  ; WAIT4  ; } while (0)
-    # define WAIT16  do { WAIT8  ; WAIT8  ; } while (0)
-    # define WAIT32  do { WAIT16 ; WAIT16 ; } while (0)
-    # define WAIT64  do { WAIT32 ; WAIT32 ; } while (0)
-
-    // Poll first for fast way out
-    mem_barrier();
-    WAIT16 ;
-
-    // Else, work steal and sleep with backoff
-    constexpr int initial_backoff = 1024;;  // Initial backoff time in nanoseconds
-    constexpr int max_backoff = 64 * 1024;  // Maximum backoff time nanoseconds
-    int backoff = initial_backoff;          // Initial backoff time in nanoseconds
-    assert(max_backoff < 1000000);          // nanosleep condition
-
-    struct timespec ts = { .tv_sec = 0 };
-    while (1)
-    {
-        // work steal
-        if (task_schedule())
-        {
-            backoff = initial_backoff;
-            continue ;
-        }
-
-        // sleep with backoff
-        ts.tv_nsec = backoff;
-        nanosleep(&ts, NULL);
-        if (backoff < max_backoff)
-            backoff = (backoff << 1);
-        WAIT64 ;
-    }
+xkrt_team_thread_task_enqueue(
+    xkrt_runtime_t * runtime,
+    xkrt_team_t * team,
+    xkrt_thread_t * thread,
+    task_t * task
+) {
+    thread->deque.push(task);
 }
+
