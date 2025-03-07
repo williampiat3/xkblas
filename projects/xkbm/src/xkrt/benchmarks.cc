@@ -25,7 +25,7 @@ typedef struct  tls_t
 
 }               tls_t;
 
-template <void * (*func)(xkrt_team_t * team, int tid)>
+template <void * (*func)(xkrt_team_t * team, xkrt_thread_t * thread)>
 static void
 foreach_device(benchmark_node_t * bench)
 {
@@ -294,9 +294,9 @@ typedef struct  alloc_chunk_t
 
 template<alloc_mode_t mode>
 static void *
-alloc_device_run_fragmented(xkrt_team_t * team, int tid)
+alloc_device_run_fragmented(xkrt_team_t * team, xkrt_thread_t * thread)
 {
-    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) tid;
+    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
 
     srand(16112003);
 
@@ -377,9 +377,9 @@ alloc_device_run_fragmented(xkrt_team_t * team, int tid)
 
 template<alloc_mode_t mode>
 static void *
-alloc_device_run(xkrt_team_t * team, int tid)
+alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
-    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) tid;
+    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
 
     time_array_t<30, 5> time_alloc;
     time_array_t<30, 5> time_dealloc;
@@ -444,7 +444,7 @@ alloc_device_run(xkrt_team_t * team, int tid)
     return NULL;
 }
 
-template <void * (*func)(xkrt_team_t * team, int tid)>
+template <void * (*func)(xkrt_team_t * team, xkrt_thread_t * thread)>
 static void
 foreach_device_checkmem(benchmark_node_t * bench)
 {
@@ -481,9 +481,9 @@ static benchmark_node_t allocation_device_runtime = {
 
 template<alloc_mode_t mode, bool touch>
 static void *
-alloc_host_run(xkrt_team_t * team, int tid)
+alloc_host_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
-    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) tid;
+    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
 
     time_array_t<34, 5> time_alloc;
     time_array_t<34, 5> time_dealloc;
@@ -571,9 +571,9 @@ static benchmark_node_t driver_notouch = {
 //////////////////////////////////////////////
 
 static void *
-alloc_parallel_run(xkrt_team_t * team, int tid)
+alloc_parallel_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
-    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) tid;
+    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
     time_array_t<34, 5> time_alloc;
 
     uint64_t t0, tf;
@@ -647,12 +647,12 @@ typedef enum    dir_t
 
 template<int nchunks, parallel_mode_t mode>
 static void *
-mem_transfer_run_d2d(xkrt_team_t * team, int tid)
+mem_transfer_run_d2d(xkrt_team_t * team, xkrt_thread_t * thread)
 {
     tls_t * tls = (tls_t *) team->desc.args;
     assert(tls);
 
-    xkrt_device_global_id_t src_device_global_id = (xkrt_device_global_id_t) tid;
+    xkrt_device_global_id_t src_device_global_id = (xkrt_device_global_id_t) thread->tid;
     xkrt_device_t * src_device = runtime.device_get(src_device_global_id);
     assert(src_device);
 
@@ -797,9 +797,9 @@ typedef enum    direction_t
 
 template <direction_t direction, int nchunks>
 static void *
-mem_transfer_run(xkrt_team_t * team, int tid)
+mem_transfer_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
-    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) tid;
+    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
 
     xkrt_device_t * device = runtime.device_get(device_global_id);
     assert(device);
