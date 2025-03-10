@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/06 15:34:04 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/10 14:14:27 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -16,6 +16,7 @@
 
 # include <stdint.h>    /* uint64_t */
 
+# include <xkrt/xkrt-support.h>
 # include <xkrt/conf/conf.h>
 # include <xkrt/driver/driver-type.h>
 # include <xkrt/driver/thread.hpp>
@@ -91,6 +92,10 @@ typedef struct  xkrt_device_t
     /* the device worker thread */
     Thread * thread;
 
+    /* affinity[i] - j-th bit is set to '1' if this device has an affinity 'i'
+     * with 'j' (the lowest affinity, the better perf) */
+    xkrt_device_global_id_bitfield_t * affinity;
+
     ///////////
     // STATS //
     ///////////
@@ -118,14 +123,14 @@ typedef struct  xkrt_device_t
     /* allocate memory on a specific area */
     xkrt_area_chunk_t * memory_allocate_on(const size_t size, int memory_index);
 
-    /* allocate memory */
+    /* allocate memory to memory 0 */
     xkrt_area_chunk_t * memory_allocate(const size_t size);
 
     /* deallocate the given chunk */
-    void memory_deallocate(xkrt_area_chunk_t * chunk);
-
-    /* deallocate the given chunk */
     void memory_deallocate_on(xkrt_area_chunk_t * chunk, int memory_index);
+
+    /* deallocate the given chunk from memory 0 */
+    void memory_deallocate(struct aml_allocator_chunk * chunk);
 
     /* free all memory of every area of that device, resetting their state to chunk0 */
     void memory_reset(void);
@@ -214,7 +219,8 @@ typedef struct  xkrt_device_t
         const xkrt_callback_t & callback            /* IN */
     );
 
-    /* commit an instruction previously returned with "offloader_stream_instruction_new" and unlock the stream */
+    /* commit an instruction previously returned with
+     * "offloader_stream_instruction_new" and unlock the stream */
     void offloader_stream_instruction_commit(xkrt_stream_t * stream, xkrt_stream_instruction_t * instr);
 
     /* submit a kernel execution instruction */

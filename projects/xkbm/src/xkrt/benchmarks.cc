@@ -227,23 +227,30 @@ kernel_launch_latency_init(void)
                 xkrt_device_t * device = xkrt_driver_device_get(driver, device_driver_id);
                 assert(device);
 
+                xkrt_driver_module_fn_t * dst = NULL;
                 uint8_t * bin;
                 size_t size;
                 switch (driver_type)
                 {
+                    # if XKRT_SUPPORT_ZE
                     case (XKRT_DRIVER_TYPE_ZE):
                     {
                         bin  = (uint8_t *) SPIRV_EMPTY_KERNEL;
                         size = sizeof(SPIRV_EMPTY_KERNEL);
+                        dst  = XKBM_ZE_KERNEL_EMPTY + device_driver_id;
                         break ;
                     }
+                    # endif /* XKRT_SUPPORT_ZE */
 
+                    # if XKRT_SUPPORT_CUDA
                     case (XKRT_DRIVER_TYPE_CUDA):
                     {
                         bin  = (uint8_t *) PTX_EMPTY_KERNEL;
                         size = sizeof(PTX_EMPTY_KERNEL);
+                        dst  = XKBM_CU_KERNEL_EMPTY + device_driver_id;
                         break ;
                     }
+                    # endif /* XKRT_SUPPORT_CUDA */
 
                     default:
                     {
@@ -251,10 +258,6 @@ kernel_launch_latency_init(void)
                         continue ;
                     }
                 }
-                xkrt_driver_module_fn_t * dst =
-                    (driver_type == XKRT_DRIVER_TYPE_ZE)   ? (XKBM_ZE_KERNEL_EMPTY + device_driver_id) :
-                    (driver_type == XKRT_DRIVER_TYPE_CUDA) ? (XKBM_CU_KERNEL_EMPTY + device_driver_id) :
-                     NULL;
 
                 if (!dst)
                     continue ;

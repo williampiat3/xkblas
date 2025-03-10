@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <rpereira@anl.gov>                     .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2025/02/21 04:40:12 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/02 06:31:14 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/08 00:05:44 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: ???                                                             */
 /*                                                                            */
@@ -349,9 +349,11 @@ main(void)
 
     // Create tasks to distribute memory
     # if 1
-    xkrt_coherency_distribute_packed_2D_halo_async(&runtime, MATRIX_COLMAJOR, grid1, LD, NX, NY, sizeof(TYPE), 0, 0);
+    xkrt_coherency_distribute_packed_2D_halo_async(&runtime, MATRIX_COLMAJOR, grid1, LD, NX, NY, sizeof(TYPE), 1, 1);
+    xkrt_coherency_distribute_packed_2D_halo_async(&runtime, MATRIX_COLMAJOR, grid2, LD, NX, NY, sizeof(TYPE), 1, 1);
     # elif 0
     xkrt_coherency_distribute_packed_2D_async(&runtime, MATRIX_COLMAJOR, grid1, LD, NX, NY, sizeof(TYPE));
+    xkrt_coherency_distribute_packed_2D_async(&runtime, MATRIX_COLMAJOR, grid2, LD, NX, NY, sizeof(TYPE));
     # elif 0
     xkrt_coherency_distribute_cyclic_2D_halo_async(&runtime, MATRIX_COLMAJOR, grid1, LD, NX, NY, TS, TS, sizeof(TYPE), 1, 1);
     xkrt_coherency_distribute_cyclic_2D_halo_async(&runtime, MATRIX_COLMAJOR, grid2, LD, NX, NY, TS, TS, sizeof(TYPE), 1, 1);
@@ -380,11 +382,14 @@ main(void)
     }
 
     uint64_t tf = xkrt_get_nanotime();
-
+    LOGGER_WARN("Graph Creation Took %.2lf s", (tf-t0)/1e9);
     // Finish remaining tasks
     xkrt_sync(&runtime);
-    LOGGER_WARN("Took %.2lf s", (tf-t0)/1e9);
+    tf = xkrt_get_nanotime();
+    LOGGER_WARN("Graph Execution Took %.2lf s", (tf-t0)/1e9);
 
     // Deinitialize xkrt runtime
     xkrt_deinit(&runtime);
+
+    return 0;
 }

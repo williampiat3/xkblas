@@ -1,3 +1,16 @@
+/* ************************************************************************** */
+/*                                                                            */
+/*   router.hpp                                                               */
+/*                                                                   .-*-.    */
+/*   Author: Romain PEREIRA <rpereira@anl.gov>                     .'* *.'    */
+/*                                                              __/_*_*(_     */
+/*   Created: 2025/03/07 16:13:33 by Romain PEREIRA            / _______ \    */
+/*   Updated: 2025/03/07 16:29:17 by Romain PEREIRA            \_)     (_/    */
+/*                                                                            */
+/*   License: ???                                                             */
+/*                                                                            */
+/* ************************************************************************** */
+
 # ifndef __ROUTER_HPP__
 #  define __ROUTER_HPP__
 
@@ -5,7 +18,6 @@
 
 class Router
 {
-
     /**
      *  Retrieve the source to use for a data transfer to 'dst' where the
      *  valid sources are amongst the 'valid' bitfield
@@ -14,7 +26,7 @@ class Router
     get_source(
         const xkrt_device_global_id_t dst,
         const xkrt_device_global_id_bitfield_t valid
-    ) = 0;
+    ) const = 0;
 
 };
 
