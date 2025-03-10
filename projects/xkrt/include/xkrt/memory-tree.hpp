@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:45 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/06 15:58:54 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/10 13:57:36 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -144,7 +144,8 @@ class KMemoryReplicateAllocationView {
             view(addr, ld),
             awaiting()
         {
-            ++(chunk->user_data);
+            char * refcounter = reinterpret_cast<char *>(&chunk->user_data);
+            ++(*refcounter);
         }
 
         virtual ~KMemoryReplicateAllocationView() {}
@@ -1158,7 +1159,7 @@ class KMemoryTree : public KHPTree<K, KMemoryTreeNodeSearch<K>, CUT>, public Loc
                         assert(allocation);
 
                         /* if only this block uses the allocation */
-                        if (allocation->chunk->user_data == 1)
+                        if (allocation->chunk->user_data == (void *) 1)
                         {
                             LOGGER_WARN("Evicted a block of size %zu MB", allocation->chunk->size/1024/1024);
                             this->runtime->memory_device_deallocate(device_global_id, allocation->chunk);

@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/06 15:34:43 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/10 14:04:34 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -13,6 +13,9 @@
 
 # include <xkrt/driver/device.hpp>
 # include <aml/higher/allocator.h>
+
+# include <aml/higher/buddy.h>
+// # include <aml/higher/freelist.h>
 
 //////////////////////
 // MEMORY MANAGMENT //
@@ -29,8 +32,27 @@ get_allocator(xkrt_device_t * device, int memory_idx)
 void
 xkrt_device_t::memory_reset_on(int memory_idx)
 {
-    struct aml_allocator * allocator = get_allocator(this, memory_idx);
+    xkrt_device_memory_info_t * memory = this->memories + memory_idx;
+    struct aml_allocator ** allocator_addr = &memory->aml.allocator;
+
+    /* delete and create allocator */
+    aml_allocator_buddy_destroy(allocator_addr);
+
+    struct aml_area_mmap_options *opts = NULL;
+    aml_allocator_buddy_create(allocator_addr, memory->aml.area, opts);
+
+    /* give memory to the allocator */
+    # if 0
+    size_t size = (size_t) ((double)info->capacity * (double)(runtime->conf.device.gpu_mem_percent / 100.0));
+    void * device_ptr = aml_area_mmap(info->aml.area, size, opts);
+    aml_allocator_give(info->aml.allocator, device_ptr, size);
+    info->chunk0.size = size;
+    info->chunk0.device_ptr = (uintptr_t) device_ptr;
+    # endif
+
+    # if 0
     aml_allocator_wipe(allocator);
+    # endif
 
     XKRT_STATS_INCR(this->stats.memory.freed, this->stats.memory.allocated.currently);
     XKRT_STATS_SET (this->stats.memory.allocated.currently, 0);
