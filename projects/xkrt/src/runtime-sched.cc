@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/10 14:10:23 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/19 19:50:17 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -171,11 +171,12 @@ xkrt_device_thread_main(void * vruntime, xkrt_driver_type_t driver_type, uint8_t
 
     /* init memory */
 
-    /* get total memory and allocate chunk0 */
+    /* show memories */
     assert(driver->f_memory_device_info);
     driver->f_memory_device_info(device->driver_id, device->memories, &device->nmemories);
     assert(device->nmemories > 0);
 
+    double f = (double)(runtime->conf.device.gpu_mem_percent / 100.0);
     for (int i = 0 ; i < device->nmemories ; ++i)
     {
         xkrt_device_memory_info_t * info = device->memories + i;
@@ -185,18 +186,16 @@ xkrt_device_thread_main(void * vruntime, xkrt_driver_type_t driver_type, uint8_t
         assert(driver->f_memory_device_allocate);
         assert(driver->f_memory_device_deallocate);
 
-        device->memory_reset_on(i);
+        /* memory to give to the allocator */
+        info->aml.size0 = (size_t) ((double)memory->capacity * f);
+        info->aml.ptr0 = driver->f_memory_device_allocate(device->global_id, info->aml.size0, i);
+        assert(info->aml.ptr0);
 
-        /* give memory to the allocator */
-        # if 0
-        size_t size = (size_t) ((double)info->capacity * (double)(runtime->conf.device.gpu_mem_percent / 100.0));
-        void * device_ptr = aml_area_mmap(info->aml.area, size, opts);
-        aml_allocator_give(info->aml.allocator, device_ptr, size);
-        info->chunk0.size = size;
-        info->chunk0.device_ptr = (uintptr_t) device_ptr;
-        # endif
+        /* reset memory allocator */
+        device->memory_reset_on(i);
     }
 
+    /* states */
     assert(device->state == XKRT_DEVICE_STATE_CREATE);
     device->state = XKRT_DEVICE_STATE_INIT;
 
@@ -402,7 +401,8 @@ xkrt_runtime_t::memory_device_deallocate_all(
     const xkrt_device_global_id_t device_global_id
 ) {
     xkrt_device_t * device = this->device_get(device_global_id);
-    return device->memory_reset();
+    for (int i = 0 ; i < device->nmemories ; ++i)
+        device->memory_reset_on(i);
 }
 
 void *

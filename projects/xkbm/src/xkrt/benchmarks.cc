@@ -384,8 +384,8 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
     xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
 
-    time_array_t<30, 5> time_alloc;
-    time_array_t<30, 5> time_dealloc;
+    time_array_t<30, 101> time_alloc;
+    time_array_t<30, 101> time_dealloc;
 
     xkrt_device_t * device = runtime.device_get(device_global_id);
     xkrt_driver_t * driver = runtime.driver_get(device->driver_type);
@@ -396,6 +396,7 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
     const int memory_index = 0;
 
     runtime.team_critical_begin(team);
+
     for (int iter = 0 ; iter < time_alloc.niters ; ++iter)
     {
         for (int i = 0 ; i < time_alloc.nelements ; ++i)
@@ -413,7 +414,10 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
                         ptr = driver->f_memory_device_allocate(device_global_id, size, memory_index);
 
                     if (ptr == NULL)
+                    {
+                        LOGGER_WARN("Finished allocation for size=%zu", size);
                         break ;
+                    }
                 }
                 uint64_t tf = xkrt_get_nanotime();
                 time_alloc.set(i, iter, tf - t0);
@@ -427,7 +431,7 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
                 {
                     if constexpr(mode == RUNTIME)
                         runtime.memory_device_deallocate(device_global_id, (xkrt_area_chunk_t *) ptr);
-                    else if constexpr(mode == DRIVER)
+                    if constexpr(mode == DRIVER)
                         driver->f_memory_device_deallocate(device_global_id, ptr, size, memory_index);
                 }
                 uint64_t tf = xkrt_get_nanotime();
@@ -447,35 +451,117 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
     return NULL;
 }
 
+template<alloc_mode_t mode>
+static void *
+alloc_device_run_random(xkrt_team_t * team, xkrt_thread_t * thread)
+{
+    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
+
+    time_array_t<1, 101> time_alloc;
+    time_array_t<1, 101> time_dealloc;
+
+    xkrt_device_t * device = runtime.device_get(device_global_id);
+    xkrt_driver_t * driver = runtime.driver_get(device->driver_type);
+    assert(driver->f_memory_device_allocate);
+    assert(driver->f_memory_device_deallocate);
+
+    // TODO : update if the device get more memory
+    const int memory_index = 0;
+
+    runtime.team_critical_begin(team);
+
+    for (int iter = 0 ; iter < time_alloc.niters ; ++iter)
+    {
+            const size_t size = ((size_t) 1) << i;
+            void * ptr = NULL;
+
+            // alloc
+            {
+                uint64_t t0 = xkrt_get_nanotime();
+                {
+                    if constexpr(mode == RUNTIME)
+                        ptr = runtime.memory_device_allocate(device_global_id, size);
+                    else if constexpr(mode == DRIVER)
+                        ptr = driver->f_memory_device_allocate(device_global_id, size, memory_index);
+
+                    if (ptr == NULL)
+                    {
+                        LOGGER_WARN("Finished allocation for size=%zu", size);
+                        break ;
+                    }
+                }
+                uint64_t tf = xkrt_get_nanotime();
+                time_alloc.set(i, iter, tf - t0);
+            }
+
+            assert(ptr);
+
+        // dealloc
+        {
+            uint64_t t0 = xkrt_get_nanotime();
+            {
+                if constexpr(mode == RUNTIME)
+                    runtime.memory_device_deallocate(device_global_id, (xkrt_area_chunk_t *) ptr);
+                if constexpr(mode == DRIVER)
+                    driver->f_memory_device_deallocate(device_global_id, ptr, size, memory_index);
+            }
+            uint64_t tf = xkrt_get_nanotime();
+            time_dealloc.set(i, iter, tf - t0);
+        }
+    }
+    runtime.team_critical_end(team);
+
+    const char * smode  = (mode == DRIVER) ? "driver" : "runtime";
+    LOGGER_INFO("---- Device %u (alloc with %s) ----", device_global_id, smode);
+    time_alloc.report<decltype(time_alloc)::pp_1byte_1time>("Memory Size");
+
+    LOGGER_INFO("---- Device %u (dealloc with %s) ----", device_global_id, smode);
+    time_dealloc.report<decltype(time_dealloc)::pp_1byte_1time>("Memory Size");
+
+    return NULL;
+}
+
 template <void * (*func)(xkrt_team_t * team, xkrt_thread_t * thread)>
 static void
-foreach_device_checkmem(benchmark_node_t * bench)
+foreach_device_bench_mem(benchmark_node_t * bench)
 {
     foreach_device<func>(bench);
 }
 
-static benchmark_node_t allocation_device_driver_fragmented = {
-    .name = "driver-fragmented",
-    .desc = "Time to allocate/deallocate device memory through the driver directly - with random accesses",
-    .run = foreach_device_checkmem<alloc_device_run_fragmented<DRIVER>>
-};
-
-static benchmark_node_t allocation_device_runtime_fragmented = {
-    .name = "runtime-fragmented",
-    .desc = "Time to allocate/deallocate device memory through the runtime custom allocator that overrides driver's allocator - with random accesses",
-    .run = foreach_device_checkmem<alloc_device_run_fragmented<RUNTIME>>
-};
-
 static benchmark_node_t allocation_device_driver = {
     .name = "driver",
     .desc = "Time to allocate/deallocate device memory through the driver directly",
-    .run = foreach_device_checkmem<alloc_device_run<DRIVER>>
+    .run = foreach_device_bench_mem<alloc_device_run<DRIVER>>
 };
 
 static benchmark_node_t allocation_device_runtime = {
     .name = "runtime",
     .desc = "Time to allocate/deallocate device memory through the runtime custom allocator that overrides driver's allocator",
-    .run = foreach_device_checkmem<alloc_device_run<RUNTIME>>
+    .run = foreach_device_bench_mem<alloc_device_run<RUNTIME>>
+};
+
+static benchmark_node_t allocation_device_driver_fragmented = {
+    .name = "driver-fragmented",
+    .desc = "Report the total amount of memory allocated when randomly allocating/deallocating to a device memory through the driver",
+    .run = foreach_device_bench_mem<alloc_device_run_fragmented<DRIVER>>
+};
+
+static benchmark_node_t allocation_device_runtime_fragmented = {
+    .name = "runtime-fragmented",
+    .desc = "Report the total amount of memory allocated when randomly allocating/deallocating to a device memory through the runtime",
+    .run = foreach_device_bench_mem<alloc_device_run_fragmented<RUNTIME>>
+};
+
+static benchmark_node_t allocation_device_driver_random = {
+    .name = "driver-random",
+    .desc = "Time to allocate device memory 32x times followed by 32x deallocation through the driver",
+    .run = foreach_device_bench_mem<alloc_device_run_random<DRIVER>>
+};
+
+static benchmark_node_t allocation_device_runtime_random = {
+    .name = "runtime-random",
+    .desc = "Time to allocate device memory 32x times followed by 1x deallocate-all through the runtime",
+    .run = foreach_device_bench_mem<alloc_device_run_random<RUNTIME>>
 };
 
 ////////////////
@@ -1006,6 +1092,8 @@ xkrt_benchmark_push(benchmark_node_t * parent)
     LINK(allocation_device, allocation_device_runtime);
     LINK(allocation_device, allocation_device_driver_fragmented);
     LINK(allocation_device, allocation_device_runtime_fragmented);
+    LINK(allocation_device, allocation_device_driver_random);
+    LINK(allocation_device, allocation_device_runtime_random);
 
     LINK(transfer, h2d_1);
     LINK(transfer, h2d_16);
