@@ -152,7 +152,7 @@ if (${ZE_FOUND})
     include_directories("${ZE_INCLUDE_DIRS}")
 endif()
 
-option(ENABLE_SYCL "Enable the compilation of Intel's BLAS via SYCL" ON)
+option(ENABLE_SYCL "Enable the compilation of Intel's BLAS via SYCL" OFF)
 if (ENABLE_SYCL)
 
     # set sources

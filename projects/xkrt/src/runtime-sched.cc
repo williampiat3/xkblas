@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/05/19 19:50:17 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/20 23:33:08 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -187,9 +187,14 @@ xkrt_device_thread_main(void * vruntime, xkrt_driver_type_t driver_type, uint8_t
         assert(driver->f_memory_device_deallocate);
 
         /* memory to give to the allocator */
-        info->aml.size0 = (size_t) ((double)memory->capacity * f);
+        # if 0
+        info->aml.size0 = (size_t) ((double)info->capacity * f);
         info->aml.ptr0 = driver->f_memory_device_allocate(device->global_id, info->aml.size0, i);
         assert(info->aml.ptr0);
+        # else
+        info->aml.size0 = 0;
+        info->aml.ptr0 = NULL;
+        # endif
 
         /* reset memory allocator */
         device->memory_reset_on(i);

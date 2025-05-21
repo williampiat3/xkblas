@@ -20,7 +20,7 @@ size_t_cmp(const void * a, const void * b)
 template <size_t N_ELEMENTS, size_t N_ITERS>
 struct  time_array_t
 {
-    static_assert(N_ITERS >= 3 && N_ITERS % 2 == 1);
+    static_assert(N_ITERS >= 3);
 
     const size_t nelements;
     const int niters;
@@ -48,7 +48,7 @@ struct  time_array_t
         const char * label,
         const std::function<const char *(int)>& convert_label
     ) {
-
+        LOGGER_INFO("n = %zu samples", N_ITERS);
         LOGGER_INFO("%26s | %10s +/- %10s | %10s | %10s | %10s", label, "avg", "stdev", "min", "med", "max");
         for (size_t i = 0 ; i < nelements ; ++i)
         {
@@ -87,6 +87,7 @@ struct  time_array_t
     template <void (*REPORT_ELEMENT)(time_array_t *, size_t)>
     inline void report(const char * label, const int nelements = N_ELEMENTS)
     {
+        LOGGER_INFO("n = %zu samples", N_ITERS);
         LOGGER_INFO("%12s | %10s +/- %10s | %10s | %10s | %10s", label, "avg", "stdev", "min", "med", "max");
         for (size_t i = 0 ; i < nelements ; ++i)
         {

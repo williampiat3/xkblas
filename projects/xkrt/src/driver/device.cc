@@ -5,15 +5,16 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/05/19 19:47:31 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/21 00:11:53 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
 /* ************************************************************************** */
 
 # include <xkrt/driver/device.hpp>
-# include <aml/higher/allocator.h>
+# include <xkrt/logger/logger-aml.h>
 
+# include <aml/higher/allocator.h>
 # include <aml/higher/buddy.h>
 # include <aml/higher/freelist.h>
 
@@ -36,15 +37,19 @@ xkrt_device_t::memory_reset_on(int memory_idx)
     struct aml_allocator ** allocator_addr = &memory->aml.allocator;
 
     /* delete and recreate allocator */
-    //aml_allocator_buddy_destroy(allocator_addr);
-    aml_allocator_freelist_destroy(allocator_addr);
+    if (*allocator_addr)
+    {
+        AML_SAFE_CALL(aml_allocator_buddy_destroy(allocator_addr));
+        //AML_SAFE_CALL(aml_allocator_freelist_destroy(allocator_addr));
+    }
 
     struct aml_area_mmap_options *opts = NULL;
-    //aml_allocator_buddy_create(allocator_addr, memory->aml.area, opts);
-    aml_allocator_freelist_create(allocator_addr, memory->aml.area, opts);
+    AML_SAFE_CALL(aml_allocator_buddy_create(allocator_addr, memory->aml.area, opts));
+    //AML_SAFE_CALL(aml_allocator_freelist_create(allocator_addr, memory->aml.area, opts));
 
     /* give memory to the allocator */
-    aml_allocator_give(memory->aml.allocator, memory->aml.ptr0, memory->aml.size0);
+    if (memory->aml.ptr0 && memory->aml.size0)
+        AML_SAFE_CALL(aml_allocator_give(memory->aml.allocator, memory->aml.ptr0, memory->aml.size0));
 
     XKRT_STATS_INCR(this->stats.memory.freed, this->stats.memory.allocated.currently);
     XKRT_STATS_SET (this->stats.memory.allocated.currently, 0);

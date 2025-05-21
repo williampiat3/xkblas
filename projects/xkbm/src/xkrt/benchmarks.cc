@@ -331,7 +331,7 @@ alloc_device_run_fragmented(xkrt_team_t * team, xkrt_thread_t * thread)
         if constexpr(mode == RUNTIME)
             ptr = device->memory_allocate_on(size, memory_index);
         else if constexpr(mode == DRIVER)
-            ptr = driver->f_memory_device_allocate(device_global_id, size, memory_index);
+            ptr = driver->f_memory_device_allocate(device->driver_id, size, memory_index);
         uint64_t tf = xkrt_get_nanotime();
         time_alloc += (tf - t0);
         if (ptr == NULL)
@@ -350,7 +350,7 @@ alloc_device_run_fragmented(xkrt_team_t * team, xkrt_thread_t * thread)
             if constexpr(mode == RUNTIME)
                 device->memory_deallocate_on((xkrt_area_chunk_t *) ptr, memory_index);
             else if constexpr(mode == DRIVER)
-                driver->f_memory_device_deallocate(device_global_id, chunk.ptr, chunk.size, memory_index);
+                driver->f_memory_device_deallocate(device->driver_id, chunk.ptr, chunk.size, memory_index);
             uint64_t tf = xkrt_get_nanotime();
             time_free += (tf - t0);
             ++nfree;
@@ -360,7 +360,7 @@ alloc_device_run_fragmented(xkrt_team_t * team, xkrt_thread_t * thread)
 
     if constexpr(mode == DRIVER)
         for (auto & chunk : chunks)
-            driver->f_memory_device_deallocate(device_global_id, chunk.ptr, chunk.size, memory_index);
+            driver->f_memory_device_deallocate(device->driver_id, chunk.ptr, chunk.size, memory_index);
     device->memory_reset_on(memory_index);
 
     char b1[32], b2[32], b3[32], b4[32];
@@ -384,8 +384,8 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
     xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
 
-    time_array_t<30, 101> time_alloc;
-    time_array_t<30, 101> time_dealloc;
+    time_array_t<34, 100> time_alloc;
+    time_array_t<34, 100> time_dealloc;
 
     xkrt_device_t * device = runtime.device_get(device_global_id);
     xkrt_driver_t * driver = runtime.driver_get(device->driver_type);
@@ -397,7 +397,7 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
 
     runtime.team_critical_begin(team);
 
-    for (int iter = 0 ; iter < time_alloc.niters ; ++iter)
+    for (int iter = -10 ; iter < time_alloc.niters ; ++iter)
     {
         for (int i = 0 ; i < time_alloc.nelements ; ++i)
         {
@@ -411,7 +411,7 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
                     if constexpr(mode == RUNTIME)
                         ptr = runtime.memory_device_allocate(device_global_id, size);
                     else if constexpr(mode == DRIVER)
-                        ptr = driver->f_memory_device_allocate(device_global_id, size, memory_index);
+                        ptr = driver->f_memory_device_allocate(device->driver_id, size, memory_index);
 
                     if (ptr == NULL)
                     {
@@ -420,7 +420,8 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
                     }
                 }
                 uint64_t tf = xkrt_get_nanotime();
-                time_alloc.set(i, iter, tf - t0);
+                if (iter >= 0)
+                    time_alloc.set(i, iter, tf - t0);
             }
 
             assert(ptr);
@@ -432,10 +433,11 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
                     if constexpr(mode == RUNTIME)
                         runtime.memory_device_deallocate(device_global_id, (xkrt_area_chunk_t *) ptr);
                     if constexpr(mode == DRIVER)
-                        driver->f_memory_device_deallocate(device_global_id, ptr, size, memory_index);
+                        driver->f_memory_device_deallocate(device->driver_id, ptr, size, memory_index);
                 }
                 uint64_t tf = xkrt_get_nanotime();
-                time_dealloc.set(i, iter, tf - t0);
+                if (iter >= 0)
+                    time_dealloc.set(i, iter, tf - t0);
             }
         }
     }
@@ -451,14 +453,10 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
     return NULL;
 }
 
-template<alloc_mode_t mode>
 static void *
-alloc_device_run_random(xkrt_team_t * team, xkrt_thread_t * thread)
+alloc_device_run_mumps(xkrt_team_t * team, xkrt_thread_t * thread)
 {
     xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
-
-    time_array_t<1, 101> time_alloc;
-    time_array_t<1, 101> time_dealloc;
 
     xkrt_device_t * device = runtime.device_get(device_global_id);
     xkrt_driver_t * driver = runtime.driver_get(device->driver_type);
@@ -468,55 +466,57 @@ alloc_device_run_random(xkrt_team_t * team, xkrt_thread_t * thread)
     // TODO : update if the device get more memory
     const int memory_index = 0;
 
+    srand(16112003);
+
     runtime.team_critical_begin(team);
-
-    for (int iter = 0 ; iter < time_alloc.niters ; ++iter)
     {
-            const size_t size = ((size_t) 1) << i;
-            void * ptr = NULL;
+        // step (1) - premap memory
+        constexpr size_t mb_l =  1 * 1024 * 1024;
+        constexpr size_t mb_u = 64 * 1024 * 1024;
+        constexpr int nmatrices = 32;
+        constexpr size_t total_size = 2 * nmatrices * mb_u;
+        struct aml_allocator *allocator = device->memories[memory_index].aml.allocator;
+        void * mem = aml_area_mmap(allocator->area, total_size, allocator->opts);
+        assert(mem);
 
-            // alloc
+        printf("size (B), time (ns)");
+        for (int iter = -100 ; iter < 10000 ; ++iter)
+        {
+            device->memory_reset();
+            allocator = device->memories[memory_index].aml.allocator;
+            aml_allocator_give(allocator, mem, total_size);
+
+            // step (2) allocates
+            for (int i = 0 ; i < nmatrices ; ++i)
             {
-                uint64_t t0 = xkrt_get_nanotime();
-                {
-                    if constexpr(mode == RUNTIME)
-                        ptr = runtime.memory_device_allocate(device_global_id, size);
-                    else if constexpr(mode == DRIVER)
-                        ptr = driver->f_memory_device_allocate(device_global_id, size, memory_index);
+                const size_t size = mb_l + (rand() % (mb_u - mb_l));
 
-                    if (ptr == NULL)
+                // alloc
+                {
+                    uint64_t t0 = xkrt_get_nanotime();
                     {
-                        LOGGER_WARN("Finished allocation for size=%zu", size);
-                        break ;
+                        void * ptr = device->memory_allocate(size);
+                        if (ptr == NULL)
+                        {
+                            LOGGER_WARN("Finished allocation for size=%zu", size);
+                            break ;
+                        }
+                    }
+                    uint64_t tf = xkrt_get_nanotime();
+                    if (iter >= 0)
+                    {
+                        printf("buddy, %zu, %lu\n", size, tf - t0);
+                        // TODO: report
                     }
                 }
-                uint64_t tf = xkrt_get_nanotime();
-                time_alloc.set(i, iter, tf - t0);
             }
-
-            assert(ptr);
-
-        // dealloc
-        {
-            uint64_t t0 = xkrt_get_nanotime();
-            {
-                if constexpr(mode == RUNTIME)
-                    runtime.memory_device_deallocate(device_global_id, (xkrt_area_chunk_t *) ptr);
-                if constexpr(mode == DRIVER)
-                    driver->f_memory_device_deallocate(device_global_id, ptr, size, memory_index);
-            }
-            uint64_t tf = xkrt_get_nanotime();
-            time_dealloc.set(i, iter, tf - t0);
         }
+
+        // step (3) unmap
+        allocator = device->memories[memory_index].aml.allocator;
+        aml_area_munmap(allocator->area, mem, total_size);
     }
     runtime.team_critical_end(team);
-
-    const char * smode  = (mode == DRIVER) ? "driver" : "runtime";
-    LOGGER_INFO("---- Device %u (alloc with %s) ----", device_global_id, smode);
-    time_alloc.report<decltype(time_alloc)::pp_1byte_1time>("Memory Size");
-
-    LOGGER_INFO("---- Device %u (dealloc with %s) ----", device_global_id, smode);
-    time_dealloc.report<decltype(time_dealloc)::pp_1byte_1time>("Memory Size");
 
     return NULL;
 }
@@ -552,16 +552,10 @@ static benchmark_node_t allocation_device_runtime_fragmented = {
     .run = foreach_device_bench_mem<alloc_device_run_fragmented<RUNTIME>>
 };
 
-static benchmark_node_t allocation_device_driver_random = {
-    .name = "driver-random",
-    .desc = "Time to allocate device memory 32x times followed by 32x deallocation through the driver",
-    .run = foreach_device_bench_mem<alloc_device_run_random<DRIVER>>
-};
-
-static benchmark_node_t allocation_device_runtime_random = {
-    .name = "runtime-random",
+static benchmark_node_t allocation_device_runtime_mumps = {
+    .name = "runtime-mumps",
     .desc = "Time to allocate device memory 32x times followed by 1x deallocate-all through the runtime",
-    .run = foreach_device_bench_mem<alloc_device_run_random<RUNTIME>>
+    .run = foreach_device_bench_mem<alloc_device_run_mumps>
 };
 
 ////////////////
@@ -574,8 +568,8 @@ alloc_host_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
     xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
 
-    time_array_t<34, 5> time_alloc;
-    time_array_t<34, 5> time_dealloc;
+    time_array_t<34, 100> time_alloc;
+    time_array_t<34, 100> time_dealloc;
 
     runtime.team_critical_begin(team);
     for (int iter = 0 ; iter < time_alloc.niters ; ++iter)
@@ -1092,8 +1086,7 @@ xkrt_benchmark_push(benchmark_node_t * parent)
     LINK(allocation_device, allocation_device_runtime);
     LINK(allocation_device, allocation_device_driver_fragmented);
     LINK(allocation_device, allocation_device_runtime_fragmented);
-    LINK(allocation_device, allocation_device_driver_random);
-    LINK(allocation_device, allocation_device_runtime_random);
+    LINK(allocation_device, allocation_device_runtime_mumps);
 
     LINK(transfer, h2d_1);
     LINK(transfer, h2d_16);
