@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/18 15:05:11 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/02/27 22:35:49 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/11 21:43:09 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -14,7 +14,7 @@
 #ifndef __XKRT_H__
 # define __XKRT_H__
 
-// TODO : This file should become the C interface of XKaapi
+// TODO : xkrt.h should become the C interface of XKaapi
 
 // TODO : this include the whole world, including C++ this is bad
 # include <xkrt/runtime.h>
@@ -31,8 +31,8 @@ extern "C" {
     /* Deinitialize the runtime interface */
     int xkrt_deinit(xkrt_runtime_t * runtime);
 
-    /* return the number of gpus running */
-    int xkrt_get_ngpus(xkrt_runtime_t * runtime, int * count);
+    /* return the maximum number of devices available */
+    int xkrt_get_ndevices_max(xkrt_runtime_t * runtime, int * count);
 
     //////////////////////
     // SYNCHRONIZATIONS //
@@ -48,6 +48,15 @@ extern "C" {
     /* Make all device memory non-coherent */
     void xkrt_coherency_reset(xkrt_runtime_t * runtime);
 
+    /* Submit 1 task per device to create a coherent replicate */
+    void xkrt_coherency_replicate_2D_async(
+        xkrt_runtime_t * runtime,
+        matrix_order_t order,
+        void * ptr, size_t ld,
+        size_t m, size_t n,
+        size_t sizeof_type
+    );
+
     /* Submit a task that reads Region(order, m, n, addr, ld, sizeof_type) onto the host */
     void xkrt_coherency_host_async(
         xkrt_runtime_t * runtime,
@@ -57,41 +66,67 @@ extern "C" {
         size_t sizeof_type
     );
 
-    /* Creates a partition of Region(order, ptr, ld, m, n, sizeof_type) with 1 partite per device
-     * and create 1 empty task on each device that reads its partite */
-    void xkrt_coherency_distribute_packed_2D_async(
+    /* Allocate incoherent memory replicates onto the passed device */
+    void xkrt_coherency_allocate_2D(
         xkrt_runtime_t * runtime,
+        xkrt_device_global_id_t device_global_id,
         matrix_order_t order,
         void * ptr, size_t ld,
         size_t m, size_t n,
         size_t sizeof_type
     );
 
-    // TODO
-    void xkrt_coherency_distribute_packed_2D_halo_async(
-        xkrt_runtime_t * runtime,
-        matrix_order_t order,
-        void * ptr, size_t ld,
-        size_t m, size_t n,
-        size_t sizeof_type,
-        size_t hx, size_t hy
+    ////////////////
+    // DISTRIBUTE //
+    ////////////////
+
+    // DISTRIBUTION //
+    typedef enum    xkrt_distribution_type_t
+    {
+        XKRT_DISTRIBUTION_TYPE_CYCLIC2D,
+        XKRT_DISTRIBUTION_TYPE_CYCLIC2DBLOCK,
+    }               xkrt_distribution_type_t;
+
+    typedef struct  xkrt_distribution_t
+    {
+        xkrt_distribution_type_t type;
+        size_t count;
+        size_t m, n;
+        size_t mb, nb;
+        size_t mt, nt;
+
+        union {
+
+            // for XKRT_DISTRIBUTION_TYPE_CYCLIC2D
+            // struct { };
+
+            // for XKRT_DISTRIBUTION_TYPE_CYCLIC2DBLOCK
+            struct {
+                size_t blkm, blkn;
+                size_t gm, gn;
+            };
+        };
+    }               xkrt_distribution_t;
+
+    xkrt_device_global_id_t xkrt_distribution_get(
+        xkrt_distribution_t * d,
+        size_t tm, size_t tn
     );
 
-    /* equivalent to xkrt_memory_distribute_cyclic_2D_halo_async(..., ox=0, oy=0) */
-    void xkrt_coherency_distribute_cyclic_2D_async(
-        xkrt_runtime_t * runtime,
-        matrix_order_t order,
-        void * ptr, size_t ld,
+    void
+    xkrt_distribution_init(
+        xkrt_distribution_t * d,
+        xkrt_distribution_type_t type,
+        size_t count,
         size_t m, size_t n,
-        size_t mb, size_t nb,
-        size_t sizeof_type
+        size_t mb, size_t nb
     );
 
-    /* Create a partition of 'mb x nb' sub-regions (tiles) of Region(order, ptr, ld, m, n, sizeof_type)
-     * and create 1 task that reads each sub-region offseted by +/-(ox, oy)
-     * with a static schedule onto a device in a cyclic manner */
-    void xkrt_coherency_distribute_cyclic_2D_halo_async(
+    // DISTRIBUTE //
+
+    void xkrt_distribute_async(
         xkrt_runtime_t * runtime,
+        xkrt_distribution_type_t type,
         matrix_order_t order,
         void * ptr, size_t ld,
         size_t m, size_t n,
@@ -120,6 +155,15 @@ extern "C" {
 
     /* see cudaHostUnregister */
     int xkrt_memory_unregister(xkrt_runtime_t * runtime, void * ptr, uint64_t size);
+
+    /* see cudaHostRegister */
+    int xkrt_memory_register_async(xkrt_runtime_t * runtime, void * ptr, uint64_t size);
+
+    /* see cudaHostUnregister */
+    int xkrt_memory_unregister_async(xkrt_runtime_t * runtime, void * ptr, uint64_t size);
+
+    /* see cudaHostUnregister */
+    int xkrt_memory_register_waitall(xkrt_runtime_t * runtime);
 
 };
 

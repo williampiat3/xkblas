@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:47 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/02 17:04:59 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/04/19 23:04:49 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -17,12 +17,11 @@
 # include "xkblas/cblas.h"
 # include "xkblas/xkblas-experimental.h"
 
-# include <xkrt/xkrt-support.h>
-# include <xkrt/driver/thread.hpp>
+# include <xkrt/support.h>
 # include <xkrt/logger/logger.h>
 # include <xkrt/logger/todo.h>
-# include <xkrt/min-max.h>
-# include <xkrt/memory/access.hpp>
+# include <xkrt/utils/min-max.h>
+# include <xkrt/memory/access/access.hpp>
 # include <xkrt/memory/cache-line-size.hpp>
 
 # include <cassert>
@@ -62,16 +61,23 @@ static task_format_id_t format_id;
 int
 xkblas_£syrk_tile_async(
     xkblas_context_t * context,
+    xkrt_distribution_t * d,
     int uplo, int trans,
     size_t n, size_t k,
     const TYPE * alpha,
-    const TYPE * A, const ssize_t A_offset_m, const ssize_t A_offset_n, const size_t lda,
+    const TYPE * A, const size_t Atm, const size_t Atn, const size_t Amb, const size_t Anb, const size_t lda,
     const TYPE * beta,
-          TYPE * C, const ssize_t C_offset_m, const ssize_t C_offset_n, const size_t ldc
+          TYPE * C, const size_t Ctm, const size_t Ctn, const size_t Cmb, const size_t Cnb, const size_t ldc
 ) {
-    LOGGER_INFO("Submitting tile C=(%zu,%zu) of size (%zu,%zu)", C_offset_m, C_offset_n, n, k);
+    xkrt_thread_t * thread = xkrt_thread_t::get_tls();
+    assert(thread);
 
-    Thread * thread = Thread::self();
+    const size_t A_offset_m = Atm * Amb;
+    const size_t A_offset_n = Atn * Anb;
+    const size_t C_offset_m = Ctm * Cmb;
+    const size_t C_offset_n = Ctn * Cnb;
+
+    LOGGER_INFO("Submitting tile C=(%zu,%zu) of size (%zu,%zu)", C_offset_m, C_offset_n, n, k);
 
     # define AC 2
     constexpr task_flag_bitfield_t flags = TASK_FLAG_DEVICE | TASK_FLAG_DEPENDENT;
@@ -86,7 +92,8 @@ xkblas_£syrk_tile_async(
 
     task_dev_info_t * dev = TASK_DEV_INFO(task);
     constexpr size_t ocr_access = 1;
-    new (dev) task_dev_info_t(UNSPECIFIED_DEVICE_GLOBAL_ID, UNSPECIFIED_TASK_ACCESS);
+    xkrt_device_global_id_t device_global_id = d ? xkrt_distribution_get(d, Ctm, Ctn) : UNSPECIFIED_DEVICE_GLOBAL_ID;
+    new (dev) task_dev_info_t(device_global_id, ocr_access);
 
     args_t * args = (args_t *) TASK_ARGS(task, task_size);
     new(args) args_t(uplo, trans, n, k, *alpha, *beta);
@@ -119,13 +126,14 @@ xkblas_£syrk_tile_async(
 int
 xkblas_£gemm_tile_async(
     xkblas_context_t * context,
+    xkrt_distribution_t * d,
     int transA, int transB,
     const size_t m, const size_t n, const size_t k,
     const TYPE * alpha,
-    const TYPE * A, const ssize_t A_offset_m, const ssize_t A_offset_n, const size_t lda,
-    const TYPE * B, const ssize_t B_offset_m, const ssize_t B_offset_n, const size_t ldb,
+    const TYPE * A, const size_t Atm, const size_t Atn, const size_t Amb, const size_t Anb, const size_t lda,
+    const TYPE * B, const size_t Btm, const size_t Btn, const size_t Bmb, const size_t Bnb, const size_t ldb,
     const TYPE * beta,
-          TYPE * C, const ssize_t C_offset_m, const ssize_t C_offset_n, const size_t ldc
+          TYPE * C, const size_t Ctm, const size_t Ctn, const size_t Cmb, const size_t Cnb, const size_t ldc
 );
 
 extern "C"
@@ -205,10 +213,15 @@ xkblas_£syrk_async(
     const size_t Cmt = NUM_OF_TILES(Cm, Cmb);
     const size_t Cnt = NUM_OF_TILES(Cn, Cnb);
 
+    /* distribute C in a cyclic-block manner */
+    const int ngpus = context->runtime.drivers.devices.n - 1;
+    xkrt_distribution_t d;
+    xkrt_distribution_init(&d, XKRT_DISTRIBUTION_TYPE_CYCLIC2DBLOCK, ngpus, Cm, Cn, Cmb, Cnb);
+
     const TYPE one = (TYPE) 1.0;
 
-    # define A(tm, tn) A, tm*Amb, tn*Anb
-    # define C(tm, tn) C, tm*Cmb, tn*Cnb
+    # define A(tm, tn) A, tm, tn, Amb, Anb
+    # define C(tm, tn) C, tm, tn, Cmb, Cnb
 
     for (int tn = 0; tn < Cnt; ++tn)
     {
@@ -221,6 +234,7 @@ xkblas_£syrk_async(
                 const TYPE zbeta = (tk == 0) ? *beta : one;
                 xkblas_£syrk_tile_async(
                     context,
+                    &d,
                     uplo, trans,
                     bs_nn, bs_kn,
                     alpha,  A(tn, tk), lda,
@@ -239,6 +253,7 @@ xkblas_£syrk_async(
                         const TYPE zbeta = (tk == 0) ? *beta : one;
                         xkblas_£gemm_tile_async(
                             context,
+                            &d,
                             trans, CblasTrans,
                             bs_mm, bs_nn, bs_kn,
                             alpha,
@@ -261,6 +276,7 @@ xkblas_£syrk_async(
                         const TYPE zbeta = (tk == 0) ? *beta : one;
                         xkblas_£gemm_tile_async(
                             context,
+                            &d,
                             trans, CblasTrans,
                             bs_nn, bs_mm, bs_kn,
                             alpha,
@@ -281,6 +297,7 @@ xkblas_£syrk_async(
                 const TYPE zbeta = (tk == 0) ? *beta : one;
                 xkblas_£syrk_tile_async(
                     context,
+                    &d,
                     uplo, trans,
                     bs_nn, bs_km,
                     alpha,
@@ -302,6 +319,7 @@ xkblas_£syrk_async(
                         const TYPE zbeta = (tk == 0) ? *beta : one;
                         xkblas_£gemm_tile_async(
                             context,
+                            &d,
                             trans, CblasNoTrans,
                             bs_mm, bs_nn, bs_km,
                             alpha,
@@ -324,6 +342,7 @@ xkblas_£syrk_async(
                         const TYPE zbeta = (tk == 0) ? *beta : one;
                         xkblas_£gemm_tile_async(
                             context,
+                            &d,
                             trans, CblasNoTrans,
                             bs_nn, bs_mm, bs_km,
                             alpha,

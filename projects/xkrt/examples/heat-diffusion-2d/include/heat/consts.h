@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <rpereira@anl.gov>                     .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2025/02/21 00:34:17 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/08 00:08:37 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/03/20 20:19:07 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: ???                                                             */
 /*                                                                            */
@@ -25,11 +25,10 @@
 #  define N_STEP 1000
 
 /* Number of vtk images to generate */
-#  define N_VTK MIN(0, N_STEP)
-//#  define N_VTK MIN(10, N_STEP)
+#  define N_VTK MIN(10, N_STEP)
 
 /* Thermal diffusivity */
-#  define ALPHA (1.11e-4)
+#  define ALPHA (1.11e-4f)
 
 /* Boundary conditions (°C) */
 #  define TEMPERATURE_BOUNDARY 100
@@ -46,30 +45,23 @@
 //      );
 
 /* Number of points per dimension in the grid */
-//#  define NX (16384)
-#  define NX (256)
+#  define NX (128)
+//#  define NX (32768+8192)
+//#  define NX (4096)
 #  define NY NX
 
 /* Size of a cell (m) */
-#  define DX (1.0)
+#  define DX (1.0f)
 #  define DY (DX)
 
 /* Duration of the simulation (in s.) */
-#  define DT (0.5*(DX*DX * DY*DY) / (2*ALPHA*(DX*DX + DY*DY)))
-
-/* Tile size for distributing across gpus */
-#  define TS (NX/2)
+#  define DT (0.5f*(DX*DX * DY*DY) / (2.0f*ALPHA*(DX*DX + DY*DY)))
 
 //////////////////////////////////////////
 //  INFERED FROM CONSTS (do not modify) //
 //////////////////////////////////////////
 
-#  define DURATION (DT * (double) N_STEP)
-
-# ifdef __cplusplus
-static_assert((NX % TS) == 0);
-static_assert((NY % TS) == 0);
-# endif
+#  define DURATION (DT * (TYPE) N_STEP)
 
 # define GRID(G, I, J, L) (G[(J)*L+(I)])
 # define LD NX

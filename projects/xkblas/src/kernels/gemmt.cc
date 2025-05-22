@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:47 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/02 17:04:46 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/04/19 23:03:29 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -20,12 +20,11 @@
 # include "xkblas/cblas.h"
 # include "xkblas/xkblas-experimental.h"
 
-# include <xkrt/xkrt-support.h>
-# include <xkrt/driver/thread.hpp>
+# include <xkrt/support.h>
 # include <xkrt/logger/logger.h>
 # include <xkrt/logger/todo.h>
-# include <xkrt/min-max.h>
-# include <xkrt/memory/access.hpp>
+# include <xkrt/utils/min-max.h>
+# include <xkrt/memory/access/access.hpp>
 # include <xkrt/memory/cache-line-size.hpp>
 
 typedef struct args_t
@@ -63,16 +62,25 @@ static task_format_id_t format_id;
 int
 xkblas_£gemmt_tile_async(
     xkblas_context_t * context,
+    xkrt_distribution_t * d,
     int uplo,
     int transA, int transB,
     const size_t n, const size_t k,
     const TYPE * alpha,
-    const TYPE * A, const ssize_t A_offset_m, const ssize_t A_offset_n, const size_t lda,
-    const TYPE * B, const ssize_t B_offset_m, const ssize_t B_offset_n, const size_t ldb,
+    const TYPE * A, const size_t Atm, const size_t Atn, const size_t Amb, const size_t Anb, const size_t lda,
+    const TYPE * B, const size_t Btm, const size_t Btn, const size_t Bmb, const size_t Bnb, const size_t ldb,
     const TYPE * beta,
-          TYPE * C, const ssize_t C_offset_m, const ssize_t C_offset_n, const size_t ldc
+          TYPE * C, const size_t Ctm, const size_t Ctn, const size_t Cmb, const size_t Cnb, const size_t ldc
 ) {
-    Thread * thread = Thread::self();
+    xkrt_thread_t * thread = xkrt_thread_t::get_tls();
+    assert(thread);
+
+    const size_t A_offset_m = Atm * Amb;
+    const size_t A_offset_n = Atn * Anb;
+    const size_t B_offset_m = Btm * Bmb;
+    const size_t B_offset_n = Btn * Bnb;
+    const size_t C_offset_m = Ctm * Cmb;
+    const size_t C_offset_n = Ctn * Cnb;
 
     # define AC 3
     constexpr task_flag_bitfield_t flags = TASK_FLAG_DEVICE | TASK_FLAG_DEPENDENT;
@@ -87,7 +95,8 @@ xkblas_£gemmt_tile_async(
 
     task_dev_info_t * dev = TASK_DEV_INFO(task);
     constexpr size_t ocr_access = 2;
-    new (dev) task_dev_info_t(UNSPECIFIED_DEVICE_GLOBAL_ID, UNSPECIFIED_TASK_ACCESS);
+    xkrt_device_global_id_t device_global_id = d ? xkrt_distribution_get(d, Ctm, Ctn) : UNSPECIFIED_DEVICE_GLOBAL_ID;
+    new (dev) task_dev_info_t(device_global_id, ocr_access);
 
     args_t * args = (args_t *) TASK_ARGS(task, task_size);
     new(args) args_t(uplo, transA, transB, n, k, *alpha, *beta);
@@ -122,13 +131,14 @@ xkblas_£gemmt_tile_async(
 int
 xkblas_£gemm_tile_async(
     xkblas_context_t * context,
+    xkrt_distribution_t * d,
     int transA, int transB,
     const size_t m, const size_t n, const size_t k,
     const TYPE * alpha,
-    const TYPE * A, const ssize_t A_offset_m, const ssize_t A_offset_n, const size_t lda,
-    const TYPE * B, const ssize_t B_offset_m, const ssize_t B_offset_n, const size_t ldb,
+    const TYPE * A, const size_t Atm, const size_t Atn, const size_t Amb, const size_t Anb, const size_t lda,
+    const TYPE * B, const size_t Btm, const size_t Btn, const size_t Bmb, const size_t Bnb, const size_t ldb,
     const TYPE * beta,
-          TYPE * C, const ssize_t C_offset_m, const ssize_t C_offset_n, const size_t ldc
+          TYPE * C, const size_t Ctm, const size_t Ctn, const size_t Cmb, const size_t Cnb, const size_t ldc
 );
 
 extern "C"
@@ -236,11 +246,16 @@ xkblas_£gemmt_async(
     const size_t Cmt = NUM_OF_TILES(Cm, Cmb);
     const size_t Cnt = NUM_OF_TILES(Cn, Cnb);
 
+    /* distribute C in a cyclic-block manner */
+    const int ngpus = context->runtime.drivers.devices.n - 1;
+    xkrt_distribution_t d;
+    xkrt_distribution_init(&d, XKRT_DISTRIBUTION_TYPE_CYCLIC2DBLOCK, ngpus, Cm, Cn, Cmb, Cnb);
+
     const TYPE one = (TYPE) 1.0;
 
-    # define A(I, J) A, (I)*Amb, (J)*Anb, lda
-    # define B(I, J) B, (I)*Bmb, (J)*Bnb, ldb
-    # define C(I, J) C, (I)*Cmb, (J)*Cnb, ldc
+    # define A(I, J) A, (I), (J), Amb, Anb, lda
+    # define B(I, J) B, (I), (J), Bmb, Bnb, ldb
+    # define C(I, J) C, (I), (J), Cmb, Cnb, ldc
 
     // iterator on tiles
     for (size_t tm = 0; tm < Cmt; ++tm)
@@ -251,7 +266,7 @@ xkblas_£gemmt_async(
 
         for (size_t tn = tn_min ; tn < tn_max; ++tn)
         {
-            const size_t bs_nn = (tn == Cnt-1) ? (n-tn*Cnb) : Cnb;
+            const size_t bs_nn = (tn == Cnt-1) ? (Cn-tn*Cnb) : Cnb;
 
             // A: CblasNoTrans / B: CblasNoTrans
             if (transA == CblasNoTrans)
@@ -263,9 +278,9 @@ xkblas_£gemmt_async(
                         const size_t bs_kn = (tk == Ant-1) ? (An-tk*Anb) : Anb;
                         const TYPE zbeta = (tk == 0) ? *beta : one;
                         if (tm == tn)
-                            xkblas_£gemmt_tile_async(context, uplo, transA, transB,        bs_nn, bs_kn, alpha, A(tm, tk), B(tk, tn), &zbeta, C(tm, tn));
+                            xkblas_£gemmt_tile_async(context, &d, uplo, transA, transB,        bs_nn, bs_kn, alpha, A(tm, tk), B(tk, tn), &zbeta, C(tm, tn));
                         else
-                             xkblas_£gemm_tile_async(context,       transA, transB, bs_mm, bs_nn, bs_kn, alpha, A(tm, tk), B(tk, tn), &zbeta, C(tm, tn));
+                             xkblas_£gemm_tile_async(context, &d,       transA, transB, bs_mm, bs_nn, bs_kn, alpha, A(tm, tk), B(tk, tn), &zbeta, C(tm, tn));
                     }
                 }
                 // A: CblasNoTrans / B: CBlasTrans
@@ -276,9 +291,9 @@ xkblas_£gemmt_async(
                         const size_t bs_kn = (tk == Ant-1) ? (An-tk*Anb) : Anb;
                         const TYPE zbeta = (tk == 0) ? *beta : one;
                         if (tm == tn)
-                            xkblas_£gemmt_tile_async(context, uplo, transA, transB,        bs_nn, bs_kn, alpha, A(tm, tk), B(tn, tk), &zbeta, C(tm, tn));
+                            xkblas_£gemmt_tile_async(context, &d, uplo, transA, transB,        bs_nn, bs_kn, alpha, A(tm, tk), B(tn, tk), &zbeta, C(tm, tn));
                         else
-                             xkblas_£gemm_tile_async(context,       transA, transB, bs_mm, bs_nn, bs_kn, alpha, A(tm, tk), B(tn, tk), &zbeta, C(tm, tn));
+                             xkblas_£gemm_tile_async(context, &d,       transA, transB, bs_mm, bs_nn, bs_kn, alpha, A(tm, tk), B(tn, tk), &zbeta, C(tm, tn));
                     }
                 }
             }
@@ -292,9 +307,9 @@ xkblas_£gemmt_async(
                         const size_t bs_km = (tk == Amt-1) ? (Am-tk*Amb) : Amb;
                         const TYPE zbeta = (tk == 0) ? *beta : one;
                         if (tm == tn)
-                            xkblas_£gemmt_tile_async(context, uplo, transA, transB,        bs_nn, bs_km, alpha, A(tk, tm), B(tk, tn), &zbeta, C(tm, tn));
+                            xkblas_£gemmt_tile_async(context, &d, uplo, transA, transB,        bs_nn, bs_km, alpha, A(tk, tm), B(tk, tn), &zbeta, C(tm, tn));
                         else
-                             xkblas_£gemm_tile_async(context,       transA, transB, bs_mm, bs_nn, bs_km, alpha, A(tk, tm), B(tk, tn), &zbeta, C(tm, tn));
+                              xkblas_£gemm_tile_async(context, &d,      transA, transB, bs_mm, bs_nn, bs_km, alpha, A(tk, tm), B(tk, tn), &zbeta, C(tm, tn));
                     }
                 }
                 // A: CblasTrans / B: CBlasTrans
@@ -305,9 +320,9 @@ xkblas_£gemmt_async(
                         const size_t bs_km = (tk == Amt-1) ? (Am-tk*Amb) : Amb;
                         const TYPE zbeta = (tk == 0) ? *beta : one;
                         if (tm == tn)
-                            xkblas_£gemmt_tile_async(context, uplo, transA, transB,        bs_nn, bs_km, alpha, A(tk, tm), B(tn, tk), &zbeta, C(tm, tn));
+                            xkblas_£gemmt_tile_async(context, &d, uplo, transA, transB,        bs_nn, bs_km, alpha, A(tk, tm), B(tn, tk), &zbeta, C(tm, tn));
                         else
-                             xkblas_£gemm_tile_async(context,       transA, transB, bs_mm, bs_nn, bs_km, alpha, A(tk, tm), B(tn, tk), &zbeta, C(tm, tn));
+                             xkblas_£gemm_tile_async(context, &d,       transA, transB, bs_mm, bs_nn, bs_km, alpha, A(tk, tm), B(tn, tk), &zbeta, C(tm, tn));
                     }
                 }
             }
@@ -318,7 +333,7 @@ xkblas_£gemmt_async(
     # undef B
     # undef C
 
-    LOGGER_INFO("GEMMT dependency graph submitted");
+    LOGGER_DEBUG("GEMMT dependency graph submitted");
 
     return 0;
 }
@@ -354,7 +369,7 @@ body_cuda(
     assert(args);
 
     # ifndef NDEBUG
-    LOGGER_INFO("Calling cublasGemmt(m=%zu, n=%zu, k=%zu, A=%p, lda=%zu, B=%p, ldb=%zu, C=%p, ldc=%zu) on task=`%s`",
+    LOGGER_DEBUG("Calling cublasGemmt(m=%zu, n=%zu, k=%zu, A=%p, lda=%zu, B=%p, ldb=%zu, C=%p, ldc=%zu) on task=`%s`",
         args->n, args->n, args->k,
         (void *) A->device_view.addr,
         A->device_view.ld,

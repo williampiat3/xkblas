@@ -5,14 +5,11 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:48 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/10 14:08:39 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/22 02:45:37 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
 /* ************************************************************************** */
-
-// TODO : Add tests for each parameter combination possible (e.g.
-// CblasTrans/CblansNoTrans, CblasLeft/CblasRight, etc...
 
 extern "C" {
 
@@ -23,7 +20,9 @@ extern "C" {
     # include <time.h>
 };
 
-# include <xkblas/flops.h>
+// # include <xkblas/flops.h>
+
+# define KAAPI_NO_DEFAULT_BLAS_ENUM 1
 
 # include "common/blas.h"
 # include "common/blas-version.h"
@@ -70,8 +69,15 @@ prepare_n_matrices(uintptr_t * matrices, size_t n, size_t ld)
     /* allocate matrices */
     const size_t s = sizeof(TYPE);
     const uintptr_t alignon = s * ld;
-    const uintptr_t memsize = n * (alignon + s * ld * ld);
+    const uintptr_t memsize = n * (alignon + alignon/2 + s * ld * ld);
+
+    # if 0
     const uintptr_t mem     = impl.alloc(memsize);
+    # else
+    const uintptr_t mem     = (const uintptr_t) malloc(memsize);
+    impl.pin_async((void *) mem, memsize);
+    impl.pin_wait();
+    # endif
 
     for (int i = 0 ; i < n ; ++i)
     {
@@ -94,9 +100,9 @@ prepare_n_matrices(uintptr_t * matrices, size_t n, size_t ld)
         }
 
         matrices[i] = M;
+        FILL((TYPE *)M, ld*ld);
+        assert(M + ld*ld <= mem + memsize);
     }
-
-    FILL((TYPE *)mem, memsize/s);
 }
 
 // GEMM - GEMM //
@@ -204,7 +210,7 @@ main_gemm(char ** args)
     # define CImpl ((TYPE *)matrices[4])
     prepare_n_matrices(matrices, 5, ld);
 
-    srand(2024);
+    srand(2023);
 
     // for small matrices
     if (m <= 64)
@@ -219,7 +225,7 @@ main_gemm(char ** args)
             B[i * ld + i] = 1.0;
             for (int j = 0 ; j < ld ; ++j)
             {
-                A[i * ld + j] = rand() % 8;
+                A[i * ld + j] = (i * m + j) % 9;
                 // A[i * ld + j] = (7 * i * j) % 13;
                 // A[i * ld + j] = (i + j);
             }
@@ -229,23 +235,24 @@ main_gemm(char ** args)
     int t1 = 0;
     int t2 = 0;
 
-//    for (int t1 = 0 ; t1 < N_CBLAS_TRANSPOSE ; ++t1)
+    //for (int t1 = 0 ; t1 < N_CBLAS_TRANSPOSE ; ++t1)
     {
-//        for (int t2 = 0 ; t2 < N_CBLAS_TRANSPOSE ; ++t2)
+        //for (int t2 = 0 ; t2 < N_CBLAS_TRANSPOSE ; ++t2)
         {
             memcpy(CImpl, C, sizeof(TYPE) * (ld * ld));
 
-            // printf("Running implementation with (%s, %s)\n", TRANS_STR[t1], TRANS_STR[t2]);
+            printf("Running implementation with (%s, %s)\n", TRANS_STR[t1], TRANS_STR[t2]);
             uint64_t t0 = get_nanotime();
             impl.set_tile(ts);
-            impl.gemm(TRANS[t2], TRANS[t2], m, n, k, &alpha, A, ld, B, ld, &beta, CImpl, ld);
+            impl.gemm(TRANS[t1], TRANS[t2], m, n, k, &alpha, A, ld, B, ld, &beta, CImpl, ld);
             impl.coherent(CImpl, m, n, ld);
             uint64_t tt = get_nanotime();
             impl.wait();
             uint64_t tf = get_nanotime();
-            // printf("Implementation took %lf s. (graph construction took %lf s.) - %.2lf TFlop/s\n",
-            //         (tf-t0)/1e9, (tt-t0)/1e9, FLOPS_SGEMM(m, n, k) / ((tf-t0)/1e9) / 1e12
-            // );
+
+            printf("Implementation took %lf s. (graph construction took %lf s.)\n", // - %.2lf TFlop/s\n",
+                    (tf-t0)/1e9, (tt-t0)/1e9 //, FLOPS_SGEMM(m, n, k) / ((tf-t0)/1e9) / 1e12
+            );
             if (!SKIP_CHECK)
             {
                 memcpy(CRef,  C, sizeof(TYPE) * (ld * ld));
@@ -261,7 +268,6 @@ main_gemm(char ** args)
     # undef C
     # undef CRef
     # undef CImpl
-
 
     return 0;
 }
@@ -360,7 +366,7 @@ main_trsm(char ** args)
 
     int s = 0;
     int u = 0;
-    int t = 1;
+    int t = 0;
     int d = 0;
 
     for (int s = 0 ; s < N_CBLAS_SIDE ; ++s)
@@ -469,7 +475,7 @@ main_mumps(char ** args)
     /**
      *           n         m
      *      .-------.-----------.
-     *      |   D   |    U      |
+     *  n   |   D   |    U      |
      *      |       |           |
      *      .-------.-----------.
      *      |       |           |
@@ -478,68 +484,260 @@ main_mumps(char ** args)
      *      |       |           |
      *      |       |           |
      *      .-------.-----------.
-     *          n
      */
+
+    # define USE_WRITE_BACK     1
+    # define USE_ARGS_MATRIX    0
+    # define USE_TS_TUNER       1
+    # define USE_PREALLOCATE    1
+    # define NMATRICES          1
 
     TYPE alpha, beta;
     FILL(&alpha, 1);
     FILL(&beta, 1);
 
-    int s = 0;
-    int u = 0;
-    int d = 0;
-    int t = 0;
-    int t1 = 0;
-    int t2 = 0;
     bool should_copy = true;
     int * IW = NULL;
+    uint64_t tt0;
 
-    puts("Submitting kernels");
-    uint64_t tcompute = 0;
-    uint64_t t0 = get_nanotime();
-    for (int i = 0 ; i < 8 ; ++i)
+    /* parse arguments */
+    int  Ix = atoi(args[0]);
+
+    // MATRIX SIZE TO TEST
+    # if USE_ARGS_MATRIX
+    int mn[][2] = {
+        {atoi(args[1]), atoi(args[2])}
+    };
+    # else
+    srand(2025);
+    int mn[NMATRICES][2];
+    for (int k = 0; k < sizeof(mn) / (2 * sizeof(int)); ++k)
     {
-        /* parse arguments */
-        int m  = rand_int(200, 16384);
-        int n  = rand_int(200,  4096);
-        int ts = 1024;
-        int ld = m + n;
-        printf("allocating and filling matrices with (m, n) = (%d, %d)\n", m, n);
+        mn[k][0] = 1024 + rand() % (16384 - 1024 + 1);
+        mn[k][1] =  512 + rand() % ( 6144 -  512 + 1);
+    }
+    # endif /*USE_ARGS_MATRIX */
+
+    constexpr int nmatrices = sizeof(mn) / (2 * sizeof(int));
+    TYPE * D_matrices[nmatrices];
+    TYPE * L_matrices[nmatrices];
+    TYPE * U_matrices[nmatrices];
+    TYPE * G_matrices[nmatrices];
+    for (int k = 0 ; k < nmatrices ; ++k)
+    {
+        // do not account for first matrix in measurement
+        int  m = mn[k][0];
+        int  n = mn[k][1];
+
+        int ld = m+n;
+
+        printf("allocating and filling matrices %d/%d with (m, n) = (%d, %d)\n", k+1, nmatrices, m, n);
 
         /* allocate matrices */
+        # if 1
+        uintptr_t matrices[1];
+        prepare_n_matrices(matrices, 1, ld);
+
+        TYPE * D = (TYPE *) matrices[0];
+        TYPE * L = (TYPE *) (D + n*ld + 0);
+        TYPE * U = (TYPE *) (D + 0*ld + n);
+        TYPE * G = (TYPE *) (D + n*ld + n);
+        # else
         uintptr_t matrices[4];
-        # define D  ((TYPE *)matrices[0])
-        # define L  ((TYPE *)matrices[1])
-        # define U  ((TYPE *)matrices[2])
-        # define G  ((TYPE *)matrices[3])
         prepare_n_matrices(matrices, 4, ld);
 
-        impl.reset();
-        impl.set_tile(ts);
+        TYPE * D = (TYPE *) matrices[0];
+        TYPE * L = (TYPE *) matrices[1];
+        TYPE * U = (TYPE *) matrices[2];
+        TYPE * G = (TYPE *) matrices[3];
+        # endif
 
-        uint64_t t0 = get_nanotime();
-        impl.trsm(SIDE[s], UPLO[u], TRANS[t], DIAG[d], m, n, &alpha, D, ld, L, ld);
-        impl.copyscale(n, m, should_copy, IW, D, ld, L, ld, U, ld);
-        impl.gemm(TRANS[t1], TRANS[t2], m, m, n, &alpha, L, ld, U, ld, &beta, G, ld);
-        // impl.coherent(D, n, n, ld);
-        // impl.coherent(L, m, n, ld);
-        // impl.coherent(U, n, m, ld);
-        impl.coherent(G, m, m, ld);
-        uint64_t tt = get_nanotime();
-        impl.wait();
-        uint64_t tf = get_nanotime();
-        printf("[%d] Compute took %lf s. (graph construction took %lf s.)\n",
-                i, (tf-t0)/1e9, (tt-t0)/1e9);
-        tcompute += (tf - t0);
+        D_matrices[k] = D;
+        L_matrices[k] = L;
+        U_matrices[k] = U;
+        G_matrices[k] = G;
 
-
-        # undef D
-        # undef L
-        # undef U
-        # undef G
+        printf("(init) Dumping some values of G : %lf %lf %lf %lf\n",
+                G[0], G[m*m/2], G[m*m*3/4], G[3]);
     }
-    uint64_t tf = get_nanotime();
-    printf("Total took %lf s. (compute took %lf s.)\n", (tf-t0)/1e9, tcompute/1e9);
+
+    // TILE SIZES TO TEST
+    # if !USE_TS_TUNER
+    int ts1 = atoi(args[3]);
+    int ts2 = atoi(args[4]);
+    int ts3 = atoi(args[5]);
+    int ts[][3] = {
+        {ts1, ts2, ts3}
+    };
+    # else
+    int m = mn[0][0];
+    int n = mn[0][1];
+
+    int ts[][3] = {
+        {512, 512, 512},
+        {1024, 1024, 1024},
+        {2048, 2048, 2048},
+        {512, 1024, 2048},
+        {1024, 2048, 4096},
+        {2048, 4096, 8192},
+        {m/1, m/2, m/4},
+        {n/1, n/2, n/4},
+        {m/8, m/16, 2048},
+        {1024, m/2, n/4},
+        {1024, m/4, 2048},
+        {m/1, 1024, 4096},
+        {n/2, m/2, 8192},
+        {m/8, 512, n/8},
+        {m/16, n/16, 1024},
+        {4096, 2048, m/2},
+        {n/4, m/4, 2048},
+        {8192, n/8, m/8},
+        {m/2, 512, 1024},
+        {n/2, 4096, m/1},
+        {m/1, n/2, 512},
+        {1024, 1024, 1024},
+        {m/2, m/4, m/8},
+        {n/4, n/8, n/16},
+        {2048, 4096, m/16},
+        {8192, n/4, m/4},
+        {n/1, 1024, m/2},
+        {m/4, 1024, n/4},
+        {n/8, 512, m/8},
+        {512, 512, 512},
+        {2048, 2048, 2048},
+        {m/8, m/2, 1024},
+        {n/2, n/1, 4096},
+        {m/16, m/8, m/4},
+        {n/16, n/8, 512},
+        {m/2, 2048, 8192},
+        {4096, m/1, 2048},
+        {n/2, 1024, 1024},
+        {n/4, 512, 512},
+        {m/1, m/1, m/1},
+        {n/1, n/1, n/1},
+        {m/2, m/2, m/2},
+        {n/2, n/2, n/2},
+        {m/4, m/4, m/4},
+        {n/4, n/4, n/4},
+        {m/8, m/8, m/8},
+        {n/8, n/8, n/8},
+        {m/16, m/16, m/16},
+        {n/16, n/16, n/16},
+        {512, n/2, m/8},
+        {8192, m/4, n/8},
+        {1024, n/4, 2048},
+        {4096, n/2, m/2},
+        {m/1, 512, n/16},
+        {n/1, 8192, m/16},
+        {m/2, 2048, 512},
+        {m/4, n/2, 1024},
+        {512, m/8, 2048},
+        {n/2, 4096, 512},
+        {m/4, m/8, 4096},
+        {8192, n/1, m/2},
+        {1024, 4096, n/4},
+        {m/8, 2048, n/4},
+        {n/1, m/8, 8192},
+        {m/16, n/2, 4096},
+        {m/1, 8192, 1024},
+        {n/4, 2048, m/4},
+        {m/2, 1024, 512},
+        {m/4, 512, n/2},
+        {1024, m/16, n/8},
+        {2048, 4096, 512},
+        {8192, m/1, n/16},
+        {n/2, 1024, 512},
+        {m/4, 4096, 512},
+        {m/16, 1024, n/4},
+        {m/8, 8192, 2048},
+        {1024, 512, n/2},
+        {m/2, 4096, n/4},
+        {n/1, 1024, m/8},
+        {2048, n/2, m/16},
+        {m/1, n/2, n/4},
+        {m/2, 8192, 1024},
+        {m/4, n/1, 4096},
+        {n/4, 1024, 2048},
+        {m/2, 2048, n/1}
+    };
+    # endif
+
+    // for each matrices
+    for (int k = 0 ; k < nmatrices ; ++k)
+    {
+        TYPE * D = D_matrices[k];
+        TYPE * L = L_matrices[k];
+        TYPE * U = U_matrices[k];
+        TYPE * G = G_matrices[k];
+
+        int  m = mn[k][0];
+        int  n = mn[k][1];
+        int ld = m+n;
+        printf("running matrices with (m, n) = (%d, %d)\n", m, n);
+
+        uint64_t tmin = UINT64_MAX;
+        int imin = 0;
+        const int ntiles = sizeof(ts) / (3 * sizeof(int));
+        for (int i = 0 ; i < ntiles ; ++i)
+        {
+            for (int j = 0 ; j < Ix ; ++j)
+            {
+                # if REPLICATE
+                impl.replicate(D, ld, m+n, m+n);
+                impl.wait();
+                # endif /* ONLY_COMPUTE */
+
+                // if (ts[i][0] < 200 || ts[i][1] < 200 || ts[i][2] < 200)
+                //     continue ;
+                uint64_t t0 = get_nanotime();
+
+                # if USE_PREALLOCATE
+                impl.preallocate(D, m+n, m+n, ld);
+                # endif /* USE_PREALLOCATE */
+
+                impl.set_tile(ts[i][0]);
+                impl.trsm(CblasLeft, CblasUpper, CblasTrans, CblasUnit, n, m, &alpha, D, ld, L, ld);
+
+                impl.set_tile(ts[i][1]);
+                impl.copyscale(m, n, should_copy, IW, D, ld, L, ld, U, ld);
+                # if USE_WRITE_BACK
+             // impl.coherent(D, m, m, ld);
+                impl.coherent(L, n, m, ld);
+                impl.coherent(U, m, n, ld);
+                # endif
+                impl.set_tile(ts[i][2]);
+                impl.gemmt(CblasUpper, CblasNoTrans, CblasNoTrans, m, n, &alpha, U, ld, L, ld, &beta, G, ld);
+
+                # if USE_WRITE_BACK
+                impl.coherent(G, m, m, ld);
+                # endif
+
+                uint64_t tt = get_nanotime();
+                impl.wait();
+                uint64_t tf = get_nanotime();
+                printf("(%d/%u) Compute took %lf s. (graph construction took %lf s.) - with ts = {%d, %d, %d}\n", i, ntiles, (tf-t0)/1e9, (tt-t0)/1e9, ts[i][0], ts[i][1], ts[i][2]);
+
+                impl.reset();
+
+                if (tf - t0 < tmin)
+                {
+                    imin = i;
+                    tmin = tf - t0;
+                }
+
+                // start accounting for time after 1st iteration
+                if (k == 0 && i == 0 && j == 0)
+                    tt0 = get_nanotime();
+            }
+        }
+
+        printf("Best perf obtained with ts = {%d, %d, %d} for %lf s\n",
+                ts[imin][0], ts[imin][1], ts[imin][2], (double)tmin/(double)1e9);
+        printf("(done) Dumping some values of G : %lf %lf %lf %lf\n", G[0], G[m*m/2], G[m*m*3/4], G[3]);
+
+    }
+    uint64_t ttf = get_nanotime();
+    printf("Total transfer+compute took %lf s. (excluding first matrix)\n", (ttf-tt0)/(double)1e9);
 
     return 0;
 }
@@ -570,16 +768,16 @@ main_trsm_copyscale_gemm(char ** args)
     int u = 0;
     int d = 0;
     int t = 0;
-    int t1 = 0;
-    int t2 = 0;
     bool should_copy = true;
     int * IW = NULL;
 
     // trsm en CblasLeft, CblasUpper, CBlasTrans, CBlasUnit et le gemm CBlasNoTrans, CBlasNoTrans
+    int t1 = 0;
+    int t2 = 0;
 
-    for (int t1 = 0 ; t1 < N_CBLAS_TRANSPOSE ; ++t1)
+//    for (int t1 = 0 ; t1 < N_CBLAS_TRANSPOSE ; ++t1)
     {
-        for (int t2 = 0 ; t2 < N_CBLAS_TRANSPOSE ; ++t2)
+        // for (int t2 = 0 ; t2 < N_CBLAS_TRANSPOSE ; ++t2)
         {
             impl.reset();
             impl.set_tile(ts);
@@ -706,9 +904,15 @@ static func_t funcs[] = {
     {
         .name = "MUMPS",
         .f = main_mumps,
-        .nargs = 0,
+        .nargs = 6,
         .descr = "???",
-        .usage =    "\n"
+        .usage =    "I M N K TS\n"
+                    "  -   I : number of iterations\n"
+                    "  -   M : ?\n"
+                    "  -   N : ?\n"
+                    "  - TS1 : tile size for trsm\n"
+                    "  - TS2 : tile size for copyscale\n"
+                    "  - TS3 : tile size for gemm\n",
     },
 };
 # define N_FUNCS (sizeof(funcs) / sizeof(func_t))

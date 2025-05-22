@@ -5,42 +5,37 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:45 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/07 23:27:46 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/09 05:02:31 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
 /* ************************************************************************** */
 
-# include <xkrt/xkrt-support.h>
-
-# if XKRT_SUPPORT_ZE
-#  include <xkrt/driver/driver-ze.h>
-#  include <xkrt/logger/logger-ze.h>
-# endif /* XKRT_SUPPORT_ZE */
+# include <xkrt/support.h>
 
 # include "auto-tile.h"
 # include "context.h"
 
-# include <xkrt/driver/thread.hpp>
 # include <xkrt/logger/logger.h>
 # include <xkrt/logger/todo.h>
-# include <xkrt/min-max.h>
-# include <xkrt/memory/access.hpp>
+# include <xkrt/utils/min-max.h>
+# include <xkrt/memory/access/access.hpp>
 # include <xkrt/memory/cache-line-size.hpp>
-# include <xkrt/xkrt-support.h>
+# include <xkrt/support.h>
 
 # include <cassert>
 
-# include "xkblas/kernel-type.h"
-# include "xkblas/xkblas-experimental.h"
-
-# if XKBLAS_SUPPORT_SYCL
+# if XKRT_SUPPORT_SYCL
 #  include <sycl/sycl.hpp>
 #  include <oneapi/mkl.hpp>
-#  include <sycl/backend/level_zero.hpp>
-# else
-#  include "xkblas/cblas.h"
+#  include <sycl/ext/oneapi/backend/level_zero.hpp>
+#  include <xkblas/oneapi-mkl-helper.h>
+#  define XKBLAS_NO_DEFAULT_BLAS_ENUM
 # endif
+
+# include "xkblas/kernel-type.h"
+# include "xkblas/xkblas-experimental.h"
+# include "xkblas/cblas.h"
 
 typedef struct  args_t
 {
@@ -78,17 +73,26 @@ static task_format_id_t format_id;
 int
 xkblas_£gemm_tile_async(
     xkblas_context_t * context,
+    xkrt_distribution_t * d,
     int transA, int transB,
     const size_t m, const size_t n, const size_t k,
     const TYPE * alpha,
-    const TYPE * A, const ssize_t A_offset_m, const ssize_t A_offset_n, const size_t lda,
-    const TYPE * B, const ssize_t B_offset_m, const ssize_t B_offset_n, const size_t ldb,
+    const TYPE * A, const size_t Atm, const size_t Atn, const size_t Amb, const size_t Anb, const size_t lda,
+    const TYPE * B, const size_t Btm, const size_t Btn, const size_t Bmb, const size_t Bnb, const size_t ldb,
     const TYPE * beta,
-          TYPE * C, const ssize_t C_offset_m, const ssize_t C_offset_n, const size_t ldc
+          TYPE * C, const size_t Ctm, const size_t Ctn, const size_t Cmb, const size_t Cnb, const size_t ldc
 ) {
-    LOGGER_DEBUG("Submitting tile C=(%zd,%zd) of size (%zd,%zd)", C_offset_m, C_offset_n, m, n);
+    xkrt_thread_t * thread = xkrt_thread_t::get_tls();
+    assert(thread);
 
-    Thread * thread = Thread::self();
+    const size_t A_offset_m = Atm * Amb;
+    const size_t A_offset_n = Atn * Anb;
+    const size_t B_offset_m = Btm * Bmb;
+    const size_t B_offset_n = Btn * Bnb;
+    const size_t C_offset_m = Ctm * Cmb;
+    const size_t C_offset_n = Ctn * Cnb;
+
+    LOGGER_DEBUG("Submitting tile C=(%zd,%zd) of size (%zd,%zd)", C_offset_m, C_offset_n, m, n);
 
     # define AC 3
     constexpr task_flag_bitfield_t flags = TASK_FLAG_DEVICE | TASK_FLAG_DEPENDENT;
@@ -103,7 +107,8 @@ xkblas_£gemm_tile_async(
 
     task_dev_info_t * dev = TASK_DEV_INFO(task);
     constexpr size_t ocr_access = 2;
-    new (dev) task_dev_info_t(UNSPECIFIED_DEVICE_GLOBAL_ID, UNSPECIFIED_TASK_ACCESS);
+    xkrt_device_global_id_t device_global_id = d ? xkrt_distribution_get(d, Ctm, Ctn) : UNSPECIFIED_DEVICE_GLOBAL_ID;
+    new (dev) task_dev_info_t(device_global_id, ocr_access);
 
     args_t * args = (args_t *) TASK_ARGS(task, task_size);
     new(args) args_t(transA, transB, m, n, k, *alpha, *beta);
@@ -212,7 +217,7 @@ xkblas_£gemm_async(
     size_t ts = context->conf.kernels[XKBLAS_KERNEL_TYPE_GEMM].tile;
     if (ts == 0)
     {
-        int args[2] = {m, n};
+        int args[3] = {m, n, k};
         xkblas_kernel_auto_tile(XKBLAS_KERNEL_TYPE_GEMM, args, &ts);
     }
 
@@ -231,11 +236,16 @@ xkblas_£gemm_async(
     const size_t Cmt = NUM_OF_TILES(Cm, Cmb);
     const size_t Cnt = NUM_OF_TILES(Cn, Cnb);
 
+    /* distribute C in a cyclic-block manner */
+    const int ngpus = context->runtime.get_ndevices() - 1;
+    xkrt_distribution_t d;
+    xkrt_distribution_init(&d, XKRT_DISTRIBUTION_TYPE_CYCLIC2DBLOCK, ngpus, Cm, Cn, Cmb, Cnb);
+
     const TYPE one = (TYPE) 1.0;
 
-    # define A(I, J) A, (I)*Amb, (J)*Anb, lda
-    # define B(I, J) B, (I)*Bmb, (J)*Bnb, ldb
-    # define C(I, J) C, (I)*Cmb, (J)*Cnb, ldc
+    # define A(I, J) A, (I), (J), Amb, Anb, lda
+    # define B(I, J) B, (I), (J), Bmb, Bnb, ldb
+    # define C(I, J) C, (I), (J), Cmb, Cnb, ldc
 
     // iterator on tiles
     for (size_t tm = 0; tm < Cmt; ++tm)
@@ -255,6 +265,7 @@ xkblas_£gemm_async(
                         TYPE zbeta = (tk == 0) ? *beta : one;
                         xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 transA, transB,
                                 bs_mm, bs_nn, bs_kn,
                                 alpha,
@@ -274,6 +285,7 @@ xkblas_£gemm_async(
                         TYPE zbeta = (tk == 0) ? *beta : one;
                         xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 transA, transB,
                                 bs_mm, bs_nn, bs_kn,
                                 alpha,
@@ -296,6 +308,7 @@ xkblas_£gemm_async(
                         TYPE zbeta = (tk == 0) ? *beta : one;
                         xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 transA, transB,
                                 bs_mm, bs_nn, bs_km,
                                 alpha,
@@ -315,6 +328,7 @@ xkblas_£gemm_async(
                         TYPE zbeta = (tk == 0) ? *beta : one;
                         xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 transA, transB,
                                 bs_mm, bs_nn, bs_km,
                                 alpha,
@@ -385,14 +399,17 @@ body_cuda(
 
 # if XKRT_SUPPORT_ZE
 
-static void
-body_ze(void * ihandle, void * vargs)
-{
-    // unpack arguments
-    xkrt_stream_ze_t * stream = (xkrt_stream_ze_t *) ihandle;
-    assert(stream);
+#  include <xkrt/driver/driver-ze.h>
+#  include <xkrt/logger/logger-ze.h>
 
-    task_t * task = (task_t *) vargs;
+static void
+body_ze(
+    xkrt_stream_ze_t * stream,
+    xkrt_stream_instruction_t * instr,
+    xkrt_stream_instruction_counter_t idx
+) {
+    // unpack arguments
+    task_t * task = (task_t *) instr->kern.vargs;
     assert(task);
 
     const access_t * accesses = TASK_ACCESSES(task);
@@ -402,35 +419,48 @@ body_ze(void * ihandle, void * vargs)
 
     args_t * args = (args_t *) TASK_ARGS(task);
 
-    # if XKBLAS_SUPPORT_SYCL
+    # if XKRT_SUPPORT_ZE_SYCL_INTEROP
 
-    # if 0
-    oneapi::mkl::blas::column_major::gemm(
-        sycl::_V1::queue &,
-        oneapi::mkl::transpose,
-        oneapi::mkl::transpose,
-        long, long, long,
-        oneapi::mkl::value_or_pointer<double>,
-        double const*, long, double const*, long,
-        oneapi::mkl::value_or_pointer<double>,
-        double*,
-        long, oneapi::mkl::blas::compute_mode,
-        std::vector<sycl::_V1::event, std::allocator<sycl::_V1::event> > const &
+    sycl::queue & queue = stream->sycl.queue;
+    oneapi::mkl::transpose transa = cblas2mkl_op(args->transA);
+    oneapi::mkl::transpose transb = cblas2mkl_op(args->transB);
+    std::int64_t m = args->m;
+    std::int64_t n = args->n;
+    std::int64_t k = args->k;
+    oneapi::mkl::value_or_pointer<TYPE> alpha = args->alpha;
+    oneapi::mkl::value_or_pointer<TYPE> beta = args->beta;
+    const TYPE * a   = (const TYPE *) A->device_view.addr;
+    const TYPE * b   = (const TYPE *) B->device_view.addr;
+          TYPE * c   = (      TYPE *) C->device_view.addr;
+    std::int64_t lda = (std::int64_t) A->device_view.ld;
+    std::int64_t ldb = (std::int64_t) B->device_view.ld;
+    std::int64_t ldc = (std::int64_t) C->device_view.ld;
+    oneapi::mkl::blas::compute_mode mode = oneapi::mkl::blas::compute_mode::unset;
+    const std::vector<sycl::event> dependencies = {};
+
+    sycl::event event = oneapi::mkl::blas::column_major::gemm(
+        queue,
+        transa, transb,
+        m, n, k,
+        alpha,
+        a, lda,
+        b, ldb,
+        beta,
+        c, ldc,
+        mode,
+        dependencies
     );
-    # endif
+    stream->ze.events.list[idx] = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(event);
 
-    # else /* XKBLAS_SUPPORT_SYCL */
+    # else /* XKRT_SUPPORT_ZE_SYCL_INTEROP */
     LOGGER_FATAL("no blas impl for ze");
-    # endif /* XKBLAS_SUPPORT_SYCL */
-
-
+    # endif /* XKRT_SUPPORT_ZE_SYCL_INTEROP */
 
     # if 0
 
-
-    // TODO : having to use sycl here is super ugly, but Intel do not seems to
-    // provide the kernels direcly, so we could pass them via a
-    // zeCommandListAdKernelLaunch - or even to simply call a gemm with a command list/queue
+    // TODO : Intel do not provides provide the kernels direcly or similar interface to cuBlas,
+    // so we could pass them via a zeCommandListAdKernelLaunch - or even to
+    // simply call a gemm with a command list/queue
 
     // Retrieve the Level Zero context and device from the command list
     ze_context_handle_t ze_context;
@@ -448,24 +478,64 @@ body_ze(void * ihandle, void * vargs)
     // Create SYCL queue from SYCL context and Level Zero command list
     sycl::queue sycl_queue(sycl_context, sycl::ext::oneapi::level_zero::command_list(ze_command_list));
 
-    # if 0
-    oneapi::mkl::blas::compute_mode mode = oneapi::mkl::blas::compute_mode::standard;
-    oneapi::mkl::blas::column_major::gemm(
-        sycl_queue,
-        args->transA, args->transB,
-        args->m, args->n, args->k,
-       &args->alpha,
-        A->device_view.addr, A->device_view.ld,
-        B->device_view.addr, B->device_view.ld,
-       &args->beta,
-        C->device_view.addr, C->device_view.ld
-    );
     # endif
-    # endif
-    // TODO ; need an event
 }
 
 # endif
+
+# if XKRT_SUPPORT_SYCL
+
+#  include <xkrt/driver/driver-sycl.h>
+
+static void
+body_sycl(
+    xkrt_stream_sycl_t * stream,
+    xkrt_stream_instruction_t * instr,
+    xkrt_stream_instruction_counter_t idx
+) {
+    // unpack arguments
+    task_t * task = (task_t *) instr->kern.vargs;
+    assert(task);
+
+    const access_t * accesses = TASK_ACCESSES(task);
+    const access_t * A = accesses + 0;
+    const access_t * B = accesses + 1;
+    const access_t * C = accesses + 2;
+
+    args_t * args = (args_t *) TASK_ARGS(task);
+
+    sycl::queue & queue = stream->sycl.queue;
+    oneapi::mkl::transpose transa = cblas2mkl_op(args->transA);
+    oneapi::mkl::transpose transb = cblas2mkl_op(args->transB);
+    std::int64_t m = args->m;
+    std::int64_t n = args->n;
+    std::int64_t k = args->k;
+    oneapi::mkl::value_or_pointer<TYPE> alpha = args->alpha;
+    oneapi::mkl::value_or_pointer<TYPE> beta = args->beta;
+    const TYPE * a   = (const TYPE *) A->device_view.addr;
+    const TYPE * b   = (const TYPE *) B->device_view.addr;
+          TYPE * c   = (      TYPE *) C->device_view.addr;
+    std::int64_t lda = (std::int64_t) A->device_view.ld;
+    std::int64_t ldb = (std::int64_t) B->device_view.ld;
+    std::int64_t ldc = (std::int64_t) C->device_view.ld;
+    oneapi::mkl::blas::compute_mode mode = oneapi::mkl::blas::compute_mode::unset;
+    const std::vector<sycl::event> dependencies = {};
+
+    stream->sycl.events.buffer[idx] = oneapi::mkl::blas::column_major::gemm(
+        queue,
+        transa, transb,
+        m, n, k,
+        alpha,
+        a, lda,
+        b, ldb,
+        beta,
+        c, ldc,
+        mode,
+        dependencies
+    );
+}
+
+# endif /* XKRT_SUPPORT_SYCL */
 
 # if XKRT_SUPPORT_CL && XKBLAS_SUPPORT_CLBLAST
 
@@ -556,6 +626,10 @@ register_£gemm_format(void)
     # if XKRT_SUPPORT_CL && XKBLAS_SUPPORT_CLBLAST
     format.f[XKRT_DRIVER_TYPE_CL] = (task_format_func_t) body_cl;
     # endif /* XKRT_SUPPORT_CL */
+
+    # if XKRT_SUPPORT_SYCL
+    format.f[XKRT_DRIVER_TYPE_SYCL] = (task_format_func_t) body_sycl;
+    # endif /* XKRT_SUPPORT_SYCL */
 
     snprintf(format.label, sizeof(format.label), "£gemm");
     format_id = xkblas_task_format_create(&format);

@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:43 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/10 14:10:15 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/22 02:52:14 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -139,13 +139,17 @@ static void xkrt_cl_pfn_notify(
 }
 
 static int
-XKRT_DRIVER_ENTRYPOINT(init)(unsigned int ngpus)
-{
-    assert(0 < ngpus);
-    assert(ngpus <= XKRT_DEVICES_MAX);
+XKRT_DRIVER_ENTRYPOINT(init)(
+    unsigned int ndevices,
+    bool use_p2p
+) {
+    (void) use_p2p;
+
+    assert(0 < ndevices);
+    assert(ndevices <= XKRT_DEVICES_MAX);
 
     // get all drivers
-    cl_uint cl_n_platforms = ngpus; // i believe cl ensure at least 1 device per platform ?
+    cl_uint cl_n_platforms = ndevices; // i believe cl ensure at least 1 device per platform ?
     CL_SAFE_CALL(clGetPlatformIDs(cl_n_platforms, cl_platforms, &cl_n_platforms));
     assert(0 <= cl_n_platforms);
 
@@ -153,13 +157,13 @@ XKRT_DRIVER_ENTRYPOINT(init)(unsigned int ngpus)
     {
         // retrieve cl device ids
         cl_device_id * devices = cl_devices + cl_n_devices;
-        cl_uint ndevices = ngpus - cl_n_devices;
+        cl_uint ndevices = ndevices - cl_n_devices;
         int err = clGetDeviceIDs(cl_platforms[i], CL_DEVICE_TYPE_GPU, ndevices, devices, &ndevices);
         if (err == CL_DEVICE_NOT_FOUND)
             continue ;
         CL_SAFE_CALL(err);
         assert(0 <= ndevices);
-        assert(ndevices <= ngpus - cl_n_devices);
+        assert(ndevices <= ndevices - cl_n_devices);
 
         // create a context for all these platform devices
         const cl_context_properties properties[] = {
@@ -179,7 +183,7 @@ XKRT_DRIVER_ENTRYPOINT(init)(unsigned int ngpus)
             // initialize device virtual memory
             device->memory.nbuffers = 0;
             device->memory.head = VIRT_MEM_ORIGIN + j * VIRT_MEM_PER_DEVICE_MAX;
-            if (++cl_n_devices >= ngpus)
+            if (++cl_n_devices >= ndevices)
                 return 0;
         }
     }
@@ -251,11 +255,12 @@ XKRT_DRIVER_ENTRYPOINT(device_commit)(int device_driver_id, xkrt_device_global_i
     return 0;
 }
 
-const char *
-XKRT_DRIVER_ENTRYPOINT(device_info)(int device_driver_id)
-{
-    static char buffer[512];
-
+void
+XKRT_DRIVER_ENTRYPOINT(device_info)(
+    int device_driver_id,
+    char * buffer,
+    size_t size
+) {
     xkrt_device_cl_t * device = device_cl_get(device_driver_id);
 
     char name[64];
@@ -269,14 +274,13 @@ XKRT_DRIVER_ENTRYPOINT(device_info)(int device_driver_id)
 
     snprintf(
         buffer,
-        sizeof(buffer),
+        size,
         "XKRT device %d named %s of vendor %s - max-mem-alloc-size=%.2lfGB",
         device_driver_id,
         name,
         vendor,
         max_mem_alloc_size / 1e9
     );
-    return buffer;
 }
 
 ////////////
@@ -692,7 +696,7 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_allocate)(int device_driver_id, const size_
 }
 
 static void
-XKRT_DRIVER_ENTRYPOINT(memory_device_info)(int device_driver_id, xkrt_device_memory_info_t infos[XKRT_DEVICES_MAX], int * nmemories)
+XKRT_DRIVER_ENTRYPOINT(memory_device_info)(int device_driver_id, xkrt_device_memory_info_t info[XKRT_DEVICE_MEMORIES_MAX], int * nmemories)
 {
     xkrt_device_cl_t * device = device_cl_get(device_driver_id);
 
@@ -702,14 +706,10 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_info)(int device_driver_id, xkrt_device_mem
 
     cl_ulong max_mem_alloc_size;
     CL_SAFE_CALL(clGetDeviceInfo(device->cl.id, CL_DEVICE_MAX_MEM_ALLOC_SIZE, sizeof(cl_ulong), &max_mem_alloc_size, NULL));
-    info->capacity = (size_t) max_mem_alloc_size;
 
-    # if 0 /* opencl issue with aml install */
-    const cl_svm_mem_flags flags = CL_MEM_READ_WRITE;
-    const cl_uint alignment = 4 * sizeof(double);
-    AML_SAFE_CALL(aml_area_opencl_svm_create(&info->aml.area, device->cl.context, flags, alignment));
-    # endif
-
+    info[0].capacity = (size_t) max_mem_alloc_size;
+    info[0].used     = SIZE_MAX;
+    strncpy(info[0].name, "(null)", sizeof(info[0].name));
     *nmemories = 1;
 }
 
@@ -737,7 +737,7 @@ XKRT_DRIVER_ENTRYPOINT(memory_unregister)(
 xkrt_driver_t *
 XKRT_DRIVER_ENTRYPOINT(create_driver)(void)
 {
-    xkrt_driver_cl_t * driver = (xkrt_driver_cl_t *) malloc(sizeof(xkrt_driver_cl_t));
+    xkrt_driver_cl_t * driver = (xkrt_driver_cl_t *) calloc(1, sizeof(xkrt_driver_cl_t));
     assert(driver);
 
     # define REGISTER(func) driver->super.f_##func = XKRT_DRIVER_ENTRYPOINT(func)

@@ -1,0 +1,56 @@
+/* ************************************************************************** */
+/*                                                                            */
+/*   xkrt-support.h                                                          */
+/*                                                                   .-*-.    */
+/*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
+/*                                                              __/_*_*(_     */
+/*   Created: 2024/12/18 15:05:11 by Romain PEREIRA            / _______ \    */
+/*   Updated: 2024/12/19 21:50:13 by Romain PEREIRA            \_)     (_/    */
+/*                                                                            */
+/*   License: CeCILL-C                                                        */
+/*                                                                            */
+/* ************************************************************************** */
+
+#ifndef __XKRT_SUPPORT_H__
+# define __XKRT_SUPPORT_H__
+
+/* If the runtime was compiled with Nvidia's CUDA support */
+# define XKRT_SUPPORT_CUDA              @USE_CUDA@
+
+/* If the runtime was compiled with HIP support */
+# define XKRT_SUPPORT_HIP               @USE_HIP@
+
+/* If the runtime was compiled with Intel's Level Zero support */
+# define XKRT_SUPPORT_ZE                @USE_ZE@
+
+/* If the runtime was compiled with SYCL support (for Level Zero interop and mkl) */
+# define XKRT_SUPPORT_ZE_SYCL_INTEROP   @USE_ZE_SYCL_INTEROP@
+
+/* If the runtime was compiled with SYCL support */
+# define XKRT_SUPPORT_SYCL              @USE_SYCL@
+
+/* If the kernel was compiled with OpenCL support */
+# define XKRT_SUPPORT_CL                @USE_CL@
+
+/* If the kernel was compiled with run-time statistics enabled */
+# define XKRT_SUPPORT_STATS             @USE_STATS@
+
+/* If runtime was compiled with cairo support */
+# define XKRT_SUPPORT_CAIRO             @USE_CAIRO@
+
+/* If runtime was compiled with nvml support */
+# define XKRT_SUPPORT_NVML              @USE_NVML@
+
+/* If the runtime was compiled with Intel's zes support */
+# define XKRT_SUPPORT_ZES               @USE_ZES@
+
+/* If the runtime was compiled with AMD's rsmi support */
+# define XKRT_SUPPORT_RSMI              @USE_RSMI@
+
+/* If the runtime should use heavy debug tests, that may significantly slowdown the execution */
+# define XKRT_SUPPORT_HEAVY_DEBUG       @ENABLE_HEAVY_DEBUG@
+# if XKRT_SUPPORT_HEAVY_DEBUG
+#  define KHP_TREE_ENABLE_COHERENCY_CHECKS 1
+# endif
+
+#endif /* __XKRT_SUPPORT_H__ */

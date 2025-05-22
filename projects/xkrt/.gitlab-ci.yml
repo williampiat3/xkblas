@@ -1,0 +1,28 @@
+.build_template:
+  stage: test
+  script:
+    - cd "$CI_PROJECT_DIR/projects/xkrt/"
+    - mkdir build && cd build
+    - CC=clang CXX=clang++ cmake -DCMAKE_BUILD_TYPE=$BUILD_TYPE $OPTIONS ..
+    - make -j
+    - make test
+    - cd "$CI_PROJECT_DIR"
+  artifacts:
+    paths:
+      - build
+
+# build-release:
+#   extends: .build_template
+#   variables:
+#     BUILD_TYPE: "Release"
+# 
+# build-debug:
+#   extends: .build_template
+#   variables:
+#     BUILD_TYPE: "Debug"
+
+build-debug-stats:
+  extends: .build_template
+  variables:
+    BUILD_TYPE: "Debug"
+    OPTIONS: "-DUSE_STATS=on"

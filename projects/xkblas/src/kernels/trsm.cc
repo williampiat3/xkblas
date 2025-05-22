@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:47 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/02 17:05:04 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/04/19 23:07:12 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -17,12 +17,11 @@
 # include "xkblas/cblas.h"
 # include "xkblas/xkblas-experimental.h"
 
-# include <xkrt/xkrt-support.h>
-# include <xkrt/driver/thread.hpp>
+# include <xkrt/support.h>
 # include <xkrt/logger/logger.h>
 # include <xkrt/logger/todo.h>
-# include <xkrt/min-max.h>
-# include <xkrt/memory/access.hpp>
+# include <xkrt/utils/min-max.h>
+# include <xkrt/memory/access/access.hpp>
 # include <xkrt/memory/cache-line-size.hpp>
 
 # include <cassert>
@@ -63,14 +62,21 @@ static task_format_id_t format_id;
 int
 xkblas_£trsm_tile_async(
     xkblas_context_t * context,
+    xkrt_distribution_t * d,
     int side, int uplo,
     int transA, int diag,
     const size_t m, const size_t n,
     const TYPE * alpha,
-    const TYPE * A, const ssize_t A_offset_m, const ssize_t A_offset_n, const size_t lda,
-          TYPE * B, const ssize_t B_offset_m, const ssize_t B_offset_n, const size_t ldb
+    const TYPE * A, const size_t Atm, const size_t Atn, const size_t Amb, const size_t Anb, const size_t lda,
+          TYPE * B, const size_t Btm, const size_t Btn, const size_t Bmb, const size_t Bnb, const size_t ldb
 ) {
-    Thread * thread = Thread::self();
+    xkrt_thread_t * thread = xkrt_thread_t::get_tls();
+    assert(thread);
+
+    const size_t A_offset_m = Atm * Amb;
+    const size_t A_offset_n = Atn * Anb;
+    const size_t B_offset_m = Btm * Bmb;
+    const size_t B_offset_n = Btn * Bnb;
 
     # define AC 2
     constexpr task_flag_bitfield_t flags = TASK_FLAG_DEVICE | TASK_FLAG_DEPENDENT;
@@ -85,7 +91,8 @@ xkblas_£trsm_tile_async(
 
     task_dev_info_t * dev = TASK_DEV_INFO(task);
     constexpr size_t ocr_access = 1;
-    new (dev) task_dev_info_t(UNSPECIFIED_DEVICE_GLOBAL_ID, UNSPECIFIED_TASK_ACCESS);
+    xkrt_device_global_id_t device_global_id = d ? xkrt_distribution_get(d, Btm, Btn) : UNSPECIFIED_DEVICE_GLOBAL_ID;
+    new (dev) task_dev_info_t(device_global_id, ocr_access);
 
     args_t * args = (args_t *) TASK_ARGS(task, task_size);
     new(args) args_t(side, uplo, transA, diag, m, n, *alpha);
@@ -117,13 +124,14 @@ xkblas_£trsm_tile_async(
 int
 xkblas_£gemm_tile_async(
     xkblas_context_t * context,
+    xkrt_distribution_t * d,
     int transA, int transB,
     const size_t m, const size_t n, const size_t k,
     const TYPE * alpha,
-    const TYPE * A, const ssize_t A_offset_m, const ssize_t A_offset_n, const size_t lda,
-    const TYPE * B, const ssize_t B_offset_m, const ssize_t B_offset_n, const size_t ldb,
+    const TYPE * A, const size_t Atm, const size_t Atn, const size_t Amb, const size_t Anb, const size_t lda,
+    const TYPE * B, const size_t Btm, const size_t Btn, const size_t Bmb, const size_t Bnb, const size_t ldb,
     const TYPE * beta,
-          TYPE * C, const ssize_t C_offset_m, const ssize_t C_offset_n, const size_t ldc
+          TYPE * C, const size_t Ctm, const size_t Ctn, const size_t Cmb, const size_t Cnb, const size_t ldc
 );
 
 // A*X = B or X*A = B
@@ -215,14 +223,19 @@ xkblas_£trsm_async(
     const size_t Bmt = NUM_OF_TILES(Bm, Bmb);
     const size_t Bnt = NUM_OF_TILES(Bn, Bnb);
 
+    /* distribute B in a cyclic-block manner */
+    const int ngpus = context->runtime.drivers.devices.n - 1;
+    xkrt_distribution_t d;
+    xkrt_distribution_init(&d, XKRT_DISTRIBUTION_TYPE_CYCLIC2DBLOCK, ngpus, Bm, Bn, Bmb, Bnb);
+
     TYPE one        = (TYPE) 1.0;
     TYPE mone       = (TYPE)-1.0;
     TYPE minvalpha  = (TYPE)-1.0 / *alpha;
 
     # pragma message(TODO "Block sizes truncation are suspicious to me here, double check")
 
-    # define A(I, J) A, (I)*Amb, (J)*Anb, lda
-    # define B(I, J) B, (I)*Bmb, (J)*Bnb, ldb
+    # define A(I, J) A, (I), (J), Amb, Anb, lda
+    # define B(I, J) B, (I), (J), Bmb, Bnb, ldb
 
     /* CblasLeft / CblasUpper / CblasNoTrans  */
     if (side == CblasLeft) {
@@ -235,6 +248,7 @@ xkblas_£trsm_async(
                         size_t bs_nn = (tn == Bnt-1) ? (Bn-tn*Bnb) : Bnb;
                         xkblas_£trsm_tile_async(
                             context,
+                            &d,
                             side, uplo,
                             transA, diag,
                             bs_km, bs_nn,
@@ -248,6 +262,7 @@ xkblas_£trsm_async(
                             size_t bs_nn = (tn == Bnt-1) ? (Bn-tn*Bnb) : Bnb;
                             xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 CblasNoTrans, CblasNoTrans,
                                 Bmb, bs_nn, bs_km,
                                 &mone,
@@ -271,6 +286,7 @@ xkblas_£trsm_async(
                         size_t bs_nn = (tn == Bnt-1) ? (Bn-tn*Bnb) : Bnb;
                         xkblas_£trsm_tile_async(
                             context,
+                            &d,
                             side, uplo,
                             transA, diag,
                             bs_km, bs_nn,
@@ -285,6 +301,7 @@ xkblas_£trsm_async(
                             size_t bs_nn = (tn == Bnt-1) ? (Bn-tn*Bnb) : Bnb;
                             xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 transA, CblasNoTrans,
                                 bs_mm, bs_nn, Bmb,
                                 &mone,
@@ -310,6 +327,7 @@ xkblas_£trsm_async(
                         size_t bs_nn = (tn == Bnt-1) ? (Bn-tn*Bnb) : Bnb;
                         xkblas_£trsm_tile_async(
                             context,
+                            &d,
                             side, uplo,
                             transA, diag,
                             bs_km, bs_nn,
@@ -324,6 +342,7 @@ xkblas_£trsm_async(
                             size_t bs_nn = (tn == Bnt-1) ? (Bn-tn*Bnb) : Bnb;
                             xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 CblasNoTrans, CblasNoTrans,
                                 bs_mm, bs_nn, Bmb,
                                 &mone,
@@ -347,6 +366,7 @@ xkblas_£trsm_async(
                         size_t bs_nn = tn == Bnt-1 ? Bn-tn*Bnb : Bnb;
                         xkblas_£trsm_tile_async(
                             context,
+                            &d,
                             side, uplo, transA, diag,
                             bs_km, bs_nn,
                             &lalpha,
@@ -359,6 +379,7 @@ xkblas_£trsm_async(
                             size_t bs_nn = (tn == Bnt-1) ? (Bn-tn*Bnb) : Bnb;
                             xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 transA, CblasNoTrans,
                                 Bmb, bs_nn, bs_km,
                                 &mone,
@@ -386,6 +407,7 @@ xkblas_£trsm_async(
                         size_t bs_mm = (tm == Bmt-1) ? (Bm-tm*Bmb) : Bmb;
                         xkblas_£trsm_tile_async(
                             context,
+                            &d,
                             side, uplo, transA, diag,
                             bs_mm, bs_kn,
                             &lalpha,
@@ -399,6 +421,7 @@ xkblas_£trsm_async(
                             size_t bs_nn = (tn == Bnt-1) ? (Bn-tn*Bnb) : Bnb;
                             xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 CblasNoTrans, CblasNoTrans,
                                 bs_mm, bs_nn, Bmb,
                                 &mone,
@@ -421,24 +444,26 @@ xkblas_£trsm_async(
                         size_t bs_mm = tm == Bmt-1 ? Bm-tm*Bmb : Bmb;
                         xkblas_£trsm_tile_async(
                             context,
+                            &d,
                             side, uplo,
                             transA, diag,
                             bs_mm, bs_kn,
                             alpha,
-                            A, (Bnt-1-tk)*Amb, (Bnt-1-tk)*Anb, lda,
-                            B,         tm*Bmb, (Bnt-1-tk)*Bnb, ldb
+                            A(Bnt-1-tk, Bnt-1-tk),
+                            B(tm, Bnt-1-tk)
                         );
 
                         for (int tn = tk+1; tn < Bnt; ++tn) {
                             xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 CblasNoTrans, transA,
                                 bs_mm, Bnb, bs_kn,
                                 &minvalpha,
-                                B,         tm*Bmb, (Bnt-1-tk)*Bnb, ldb,
-                                A, (Bnt-1-tn)*Amb, (Bnt-1-tk)*Anb, lda,
+                                B(tm, Bnt-1-tk),
+                                A(Bnt-1-tn, Bnt-1-tk),
                                 &one,
-                                B,         tm*Bmb, (Bnt-1-tn)*Bnb, ldb
+                                B(tm, Bnt-1-tn)
                             );
                         }
                     }
@@ -457,24 +482,26 @@ xkblas_£trsm_async(
                         size_t bs_mm = (tm == Bmt-1) ? (Bm-tm*Bmb) : Bmb;
                         xkblas_£trsm_tile_async(
                             context,
+                            &d,
                             side, uplo,
                             transA, diag,
                             bs_mm, bs_kn,
                             &lalpha,
-                            A, (Bnt-1-tk)*Amb, (Bnt-1-tk)*Anb, lda,
-                            B,         tm*Bmb, (Bnt-1-tk)*Bnb, ldb
+                            A(Bnt-1-tk, Bnt-1-tk),
+                            B(tm, Bnt-1-tk)
                         );
 
                         for (int tn = tk+1; tn < Bnt; ++tn) {
                             xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 CblasNoTrans, CblasNoTrans,
                                 bs_mm, Bnb, bs_kn,
                                 &mone,
-                                B, tm*Bmb,         (Bnt-1-tk)*Bnb, ldb,
-                                A, (Bnt-1-tk)*Amb, (Bnt-1-tn)*Anb, lda,
+                                B(tm, Bnt-1-tk),
+                                A(Bnt-1-tk, Bnt-1-tn),
                                 &lalpha,
-                                B, tm*Bmb,         (Bnt-1-tn)*Bnb, ldb
+                                B(tm, Bnt-1-tn)
                             );
                         }
                     }
@@ -487,25 +514,27 @@ xkblas_£trsm_async(
                         size_t bs_mm = tm == Bmt-1 ? Bm-tm*Bmb : Bmb;
                         xkblas_£trsm_tile_async(
                             context,
+                            &d,
                             side, uplo,
                             transA, diag,
                             bs_mm, bs_kn,
                             alpha,
-                            A, tk*Amb, tk*Anb, lda,
-                            B, tm*Bmb, tk*Bnb, ldb
+                            A(tk, tk),
+                            B(tm, tk)
                         );
 
                         for (int tn = tk+1; tn < Bnt; ++tn) {
                             size_t bs_nn = tn == Bnt-1 ? Bn-tn*Bnb : Bnb;
                             xkblas_£gemm_tile_async(
                                 context,
+                                &d,
                                 CblasNoTrans, transA,
                                 bs_mm, bs_nn, Bmb,
                                 &minvalpha,
-                                B, tm*Bmb, tk*Bnb, ldb,
-                                A, tn*Amb, tk*Anb, lda,
+                                B(tm, tk),
+                                A(tn, tk),
                                 &one,
-                                B, tm*Bmb, tn*Bnb, ldb
+                                B(tm, tn)
                             );
                         }
                     }
@@ -548,8 +577,7 @@ body_cuda(
     args_t * args = (args_t *) TASK_ARGS(task);
     assert(args);
 
-    # ifndef NDEBUG
-    LOGGER_INFO("Calling cublasTrsm(side=%d, uplo=%d, transA=%d, diag=%d, alpha=%lf, m=%lu, n=%lu, A=%p, lda=%zu, B=%p, ldb=%zu) on task=`%s`",
+    LOGGER_DEBUG("Calling cublasTrsm(side=%d, uplo=%d, transA=%d, diag=%d, alpha=%lf, m=%lu, n=%lu, A=%p, lda=%zu, B=%p, ldb=%zu) on task=`%s`",
         args->side, args->uplo,
         args->transA, args->diag,
         args->alpha,
@@ -558,7 +586,6 @@ body_cuda(
         (void *) B->device_view.addr, B->device_view.ld,
         task->label
     );
-    #endif /* NDEBUG */
 
     XKBLAS_CUBLAS_CALL(
         cublas££trsm(

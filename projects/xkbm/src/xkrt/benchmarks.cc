@@ -2,7 +2,6 @@
 
 # include <xkbm/allocator.h>
 # include <xkbm/benchmark.h>
-# include <xkbm/topology.h>
 # include <xkbm/time.h>
 # include <xkbm/pp.h>
 
@@ -10,7 +9,6 @@
 # include <xkrt/runtime.h>
 # include <xkrt/logger/logger.h>
 # include <xkrt/logger/metric.h>
-# include <xkrt/driver/thread.hpp>
 
 static xkrt_runtime_t runtime;
 
@@ -29,17 +27,41 @@ template <void * (*func)(xkrt_team_t * team, xkrt_thread_t * thread)>
 static void
 foreach_device(benchmark_node_t * bench)
 {
-    // TODO: Update this benchmark if GPU has several memories
-
     tls_t tls;
     xkrt_team_t team = {
         .desc = {
             .routine = func,
             .args = &tls,
-            .nthreads = runtime.drivers.devices.n,
+            .nthreads = runtime.drivers.devices.n - 1,
             .binding = {
                 .mode = XKRT_TEAM_BINDING_MODE_COMPACT,
                 .places = XKRT_TEAM_BINDING_PLACES_DEVICE,
+                .flags = XKRT_TEAM_BINDING_FLAG_EXCLUDE_HOST
+            }
+        }
+    };
+    runtime.team_create(&team);
+    runtime.team_join(&team);
+}
+
+template <void * (*func)(xkrt_team_t * team, xkrt_thread_t * thread)>
+static void
+foreach_core(benchmark_node_t * bench)
+{
+    // get the number of available cores
+    int ncores = hwloc_get_nbobjs_by_depth(runtime.topology, hwloc_get_type_depth(runtime.topology, HWLOC_OBJ_CORE));
+
+    // create team
+    tls_t tls;
+    xkrt_team_t team = {
+        .desc = {
+            .routine = func,
+            .args = &tls,
+            .nthreads = ncores,
+            .binding = {
+                .mode   = XKRT_TEAM_BINDING_MODE_COMPACT,
+                .places = XKRT_TEAM_BINDING_PLACES_DEVICE,
+                .flags  = XKRT_TEAM_BINDING_FLAG_NONE
             }
         }
     };
@@ -52,12 +74,11 @@ foreach_device(benchmark_node_t * bench)
 // kernel launch latency //
 ///////////////////////////
 
-# if XKRT_SUPPORT_CUDA
+# if XKRT_SUPPORT_CUDA && XKBM_SUPPORT_CUDA
 #  include <cuda.h>
 #  include <xkrt/logger/logger-cu.h>
 #  include <xkrt/driver/driver-cu.h>
 
-# if 1
 const char PTX_EMPTY_KERNEL[] = "       \
 .version 6.4                            \
 .target sm_52                           \
@@ -68,26 +89,43 @@ const char PTX_EMPTY_KERNEL[] = "       \
     ret;                                \
 }                                       \
 ";
-# else
-const uint8_t PTX_EMPTY_KERNEL[] = {
-#  include <xkbm/kernels/empty.ptxbin>
-};
-# endif
 
 static xkrt_driver_module_fn_t XKBM_CU_KERNEL_EMPTY[XKRT_DEVICES_MAX];
 
 # endif
 
-# if XKRT_SUPPORT_ZE
+# if XKRT_SUPPORT_ZE && XKBM_SUPPORT_ZE
 #  include <xkrt/logger/logger-ze.h>
 #  include <xkrt/driver/driver-ze.h>
 
 // an empty spirv kernel
 const uint8_t SPIRV_EMPTY_KERNEL[] = {
-#  include <xkbm/kernels/empty.spvbin>
+#  include <xkbm/kernels/empty.spv.bytes>
 };
 
 static xkrt_driver_module_fn_t XKBM_ZE_KERNEL_EMPTY[XKRT_DEVICES_MAX];
+
+int
+read_from_binary(unsigned char **output, size_t * size, const char *name)
+{
+    FILE *fp = fopen(name, "rb");
+    if (!fp)
+        return -1;
+
+    fseek(fp, 0, SEEK_END);
+    *size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+
+    *output = (unsigned char *)malloc(*size * sizeof(unsigned char));
+    if (!*output) {
+        fclose(fp);
+        return -1;
+    }
+
+    fread(*output, *size, 1, fp);
+    fclose(fp);
+    return 0;
+}
 
 # endif
 
@@ -107,7 +145,7 @@ launch(
 
     switch (device->driver_type)
     {
-        # if XKRT_SUPPORT_CUDA
+        # if XKRT_SUPPORT_CUDA && XKBM_SUPPORT_CUDA
         case (XKRT_DRIVER_TYPE_CUDA):
         {
             xkrt_stream_cu_t * stream = (xkrt_stream_cu_t *) istream;
@@ -134,7 +172,7 @@ launch(
         }
         # endif
 
-        # if XKRT_SUPPORT_ZE
+        # if XKRT_SUPPORT_ZE && XKBM_SUPPORT_ZE
         case (XKRT_DRIVER_TYPE_ZE):
         {
             xkrt_stream_ze_t * stream = (xkrt_stream_ze_t *) istream;
@@ -181,9 +219,10 @@ template<bool task>
 static void
 kernel_launch_latency_launch(benchmark_node_t * bench)
 {
-    time_array_t<XKRT_DEVICES_MAX, 1001> time;
+    constexpr int tid = 0;
+    time_array_t time(runtime.drivers.devices.n - 1, 1001);
 
-    for (xkrt_device_global_id_t device_global_id ; device_global_id < runtime.drivers.devices.n ; ++device_global_id)
+    for (xkrt_device_global_id_t device_global_id = 1 ; device_global_id < runtime.drivers.devices.n ; ++device_global_id)
     {
         xkrt_device_t * device = runtime.device_get(device_global_id);
         assert(device);
@@ -194,15 +233,16 @@ kernel_launch_latency_launch(benchmark_node_t * bench)
         {
             uint64_t t0 = xkrt_get_nanotime();
             device->offloader_stream_instruction_submit_kernel(launch, device, callback);
-            device->offloader_stream_instructions_launch(XKRT_STREAM_TYPE_KERN);
-            device->offloader_stream_instructions_progress<true>(XKRT_STREAM_TYPE_KERN);
+            device->offloader_stream_instructions_launch(tid, XKRT_STREAM_TYPE_KERN);
+            device->offloader_stream_instructions_progress<true>(tid, XKRT_STREAM_TYPE_KERN);
             uint64_t tf = xkrt_get_nanotime();
             if (iter >= 0)
-                time.set(device_global_id, iter, tf - t0);
+                time.set(device_global_id - 1, iter, tf - t0);
         }
     }
 
-    time.report<decltype(time)::pp_1zu_1time>("Device ID", runtime.drivers.devices.n);
+    auto convert = [] (char * buffer, size_t buffer_size, int i) { snprintf(buffer, buffer_size, "%d", i + 1); };
+    time.report<METRIC_TIME>("Device ID", convert);
 }
 
 static void
@@ -230,27 +270,37 @@ kernel_launch_latency_init(void)
                 xkrt_driver_module_fn_t * dst = NULL;
                 uint8_t * bin;
                 size_t size;
+                xkrt_driver_module_format_t format;
+
                 switch (driver_type)
                 {
-                    # if XKRT_SUPPORT_ZE
-                    case (XKRT_DRIVER_TYPE_ZE):
-                    {
-                        bin  = (uint8_t *) SPIRV_EMPTY_KERNEL;
-                        size = sizeof(SPIRV_EMPTY_KERNEL);
-                        dst  = XKBM_ZE_KERNEL_EMPTY + device_driver_id;
-                        break ;
-                    }
-                    # endif /* XKRT_SUPPORT_ZE */
-
-                    # if XKRT_SUPPORT_CUDA
+                    # if XKRT_SUPPORT_CUDA && XKBM_SUPPORT_CUDA
                     case (XKRT_DRIVER_TYPE_CUDA):
                     {
                         bin  = (uint8_t *) PTX_EMPTY_KERNEL;
                         size = sizeof(PTX_EMPTY_KERNEL);
                         dst  = XKBM_CU_KERNEL_EMPTY + device_driver_id;
+                        format = XKRT_DRIVER_MODULE_FORMAT_NATIVE;
                         break ;
                     }
                     # endif /* XKRT_SUPPORT_CUDA */
+
+                    # if XKRT_SUPPORT_ZE && XKBM_SUPPORT_ZE
+                    case (XKRT_DRIVER_TYPE_ZE):
+                    {
+                        # if 0
+                        const char * name = "../include/xkbm/kernels/empty.ar";
+                        if (read_from_binary(&bin, &size, name))
+                            LOGGER_FATAL("Could not find the kernel binary file, have you precompiled the kernel ?");
+                        # else
+                        bin  = (uint8_t *) SPIRV_EMPTY_KERNEL;
+                        size = sizeof(SPIRV_EMPTY_KERNEL);
+                        # endif
+                        dst  = XKBM_ZE_KERNEL_EMPTY + device_driver_id;
+                        format = XKRT_DRIVER_MODULE_FORMAT_SPIRV;
+                        break ;
+                    }
+                    # endif /* XKRT_SUPPORT_ZE */
 
                     default:
                     {
@@ -262,7 +312,7 @@ kernel_launch_latency_init(void)
                 if (!dst)
                     continue ;
 
-                xkrt_driver_module_t module = driver->f_module_load(device->driver_id, bin, size);
+                xkrt_driver_module_t module = driver->f_module_load(device->driver_id, bin, size, format);
                 *dst = driver->f_module_get_fn(module, "empty_kernel");
                 // driver->f_module_unload(module);
                 assert(*dst);
@@ -299,7 +349,7 @@ template<alloc_mode_t mode>
 static void *
 alloc_device_run_fragmented(xkrt_team_t * team, xkrt_thread_t * thread)
 {
-    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
+    xkrt_device_global_id_t device_global_id = thread->device_global_id;
 
     srand(16112003);
 
@@ -382,10 +432,10 @@ template<alloc_mode_t mode>
 static void *
 alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
-    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
+    xkrt_device_global_id_t device_global_id = thread->device_global_id;
 
-    time_array_t<34, 100> time_alloc;
-    time_array_t<34, 100> time_dealloc;
+    time_array_t time_alloc(32, 20);
+    time_array_t time_dealloc(32, 20);
 
     xkrt_device_t * device = runtime.device_get(device_global_id);
     xkrt_driver_t * driver = runtime.driver_get(device->driver_type);
@@ -432,7 +482,7 @@ alloc_device_run(xkrt_team_t * team, xkrt_thread_t * thread)
                 {
                     if constexpr(mode == RUNTIME)
                         runtime.memory_device_deallocate(device_global_id, (xkrt_area_chunk_t *) ptr);
-                    if constexpr(mode == DRIVER)
+                    else if constexpr(mode == DRIVER)
                         driver->f_memory_device_deallocate(device->driver_id, ptr, size, memory_index);
                 }
                 uint64_t tf = xkrt_get_nanotime();
@@ -566,10 +616,10 @@ template<alloc_mode_t mode, bool touch>
 static void *
 alloc_host_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
-    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
+    xkrt_device_global_id_t device_global_id = thread->device_global_id;
 
-    time_array_t<34, 100> time_alloc;
-    time_array_t<34, 100> time_dealloc;
+    time_array_t time_alloc(34, 1000);
+    time_array_t time_dealloc(34, 1000);
 
     runtime.team_critical_begin(team);
     for (int iter = 0 ; iter < time_alloc.niters ; ++iter)
@@ -628,25 +678,25 @@ alloc_host_run(xkrt_team_t * team, xkrt_thread_t * thread)
 }
 
 static benchmark_node_t system_touch = {
-    .name = "host-system-touch",
+    .name = "system-touch",
     .desc = "Time (allocation+touch) and (deallocation) of host memory using the system host-allocator",
     .run = foreach_device<alloc_host_run<SYSTEM, true>>
 };
 
 static benchmark_node_t system_notouch = {
-    .name = "host-system-no-touch",
+    .name = "system-no-touch",
     .desc = "Time (allocation) and (deallocation) of host memory using the system host-allocator",
     .run = foreach_device<alloc_host_run<SYSTEM, false>>
 };
 
 static benchmark_node_t driver_touch = {
-    .name = "host-driver-touch",
+    .name = "driver-touch",
     .desc = "Time (allocation+touch) and (deallocation) of host memory using the system host-allocator",
     .run = foreach_device<alloc_host_run<DRIVER, true>>
 };
 
 static benchmark_node_t driver_notouch = {
-    .name = "host-driver-no-touch",
+    .name = "driver-no-touch",
     .desc = "Time (allocation) and (deallocation) of host memory using the system host-allocator",
     .run = foreach_device<alloc_host_run<DRIVER, false>>
 };
@@ -656,8 +706,8 @@ static benchmark_node_t driver_notouch = {
 static void *
 alloc_parallel_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
-    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
-    time_array_t<34, 5> time_alloc;
+    xkrt_device_global_id_t device_global_id = thread->device_global_id;
+    time_array_t time_alloc(34, 100);
 
     uint64_t t0, tf;
 
@@ -728,16 +778,26 @@ typedef enum    dir_t
     SEND = 1
 }               dir_t;
 
-template<int nchunks, parallel_mode_t mode>
+typedef enum    transfer_mode_t
+{
+    LATENCY,
+    BANDWIDTH,
+}               transfer_mode_t;
+
+template<int nchunks, parallel_mode_t mode, transfer_mode_t transfer_mode>
 static void *
 mem_transfer_run_d2d(xkrt_team_t * team, xkrt_thread_t * thread)
 {
     tls_t * tls = (tls_t *) team->desc.args;
     assert(tls);
 
-    xkrt_device_global_id_t src_device_global_id = (xkrt_device_global_id_t) thread->tid;
+    xkrt_device_global_id_t src_device_global_id = thread->device_global_id;
     xkrt_device_t * src_device = runtime.device_get(src_device_global_id);
     assert(src_device);
+    assert(src_device->nmemories);
+
+    xkrt_driver_t * driver = runtime.driver_get(src_device->driver_type);
+    assert(driver);
 
     ////////////////////////////////////
     // Allocate memory on each device //
@@ -745,10 +805,10 @@ mem_transfer_run_d2d(xkrt_team_t * team, xkrt_thread_t * thread)
 
     // size of memory to transfer
     // const size_t size = (size_t) 1 * 1024 * 1024 * 1024;
-    const size_t size = (size_t) 1 * 512 * 1024 * 1024;
+    const size_t size = (transfer_mode == LATENCY) ? 1 : (transfer_mode == BANDWIDTH) ? (size_t) src_device->memories[0].capacity / (runtime.drivers.devices.n.load() - 1) / 64 : 0;
+    assert(size);
     const size_t chunk_size = size / nchunks;
-
-    for (xkrt_device_global_id_t device_global_id = 0 ; device_global_id < runtime.drivers.devices.n ; ++device_global_id)
+    for (xkrt_device_global_id_t device_global_id = 1 ; device_global_id < runtime.drivers.devices.n ; ++device_global_id)
         for (int i = 0 ; i < src_device->nmemories ; ++i)
             for (int j = 0 ; j < 2 ; ++j)
                 if ((tls->areas[src_device_global_id][device_global_id][i][j] = src_device->memory_allocate_on(size, i)) == NULL)
@@ -764,15 +824,20 @@ mem_transfer_run_d2d(xkrt_team_t * team, xkrt_thread_t * thread)
 
     for (int i = 0 ; i < src_device->nmemories ; ++i)
     {
-        time_array_t<XKRT_DEVICES_MAX*XKRT_DEVICE_MEMORIES_MAX, 3> time;
+        constexpr int niters = (transfer_mode == LATENCY) ? 1001 : (transfer_mode == BANDWIDTH) ? 21 : 0;
+        static_assert(niters);
+        time_array_t time(runtime.drivers.devices.n*XKRT_DEVICE_MEMORIES_MAX, niters);
 
-        for (xkrt_device_global_id_t dst_device_global_id = 0 ; dst_device_global_id < runtime.drivers.devices.n ; ++dst_device_global_id)
+        for (xkrt_device_global_id_t dst_device_global_id = 1 ; dst_device_global_id < runtime.drivers.devices.n ; ++dst_device_global_id)
         {
             xkrt_device_t * dst_device = runtime.device_get(dst_device_global_id);
             assert(dst_device);
 
             for (int j = 0 ; j < dst_device->nmemories ; ++j)
             {
+                // if (src_device == dst_device)
+                //     continue ;
+
                 xkrt_area_chunk_t * src_chunk = tls->areas[src_device_global_id][dst_device_global_id][i][1];
                 assert(src_chunk);
 
@@ -781,15 +846,26 @@ mem_transfer_run_d2d(xkrt_team_t * team, xkrt_thread_t * thread)
 
                 for (int iter = -1 ; iter < time.niters ; ++iter)
                 {
-                    if (mode == ALL)
-                        runtime.team_barrier(team);
-
                     uint64_t t0 = xkrt_get_nanotime();
                     {
                         for (int c = 0 ; c < nchunks ; ++c)
                         {
+                            # if 0
+                            xkrt_callback_t callback;
+                            callback.func = NULL;
+
+                            runtime.copy(
+                                src_device_global_id,
+                                chunk_size,
+                                dst_device_global_id,
+                                (uintptr_t)dst_chunk->ptr + c * chunk_size,
+                                src_device_global_id,
+                                (uintptr_t)src_chunk->ptr + c * chunk_size,
+                                callback
+                            );
+                            # else
                             xkrt_memory_copy_async(
-                                &runtime,
+                               &runtime,
                                 src_device_global_id,
                                 dst_device_global_id,
                                 (uintptr_t)dst_chunk->ptr + c * chunk_size,
@@ -797,9 +873,11 @@ mem_transfer_run_d2d(xkrt_team_t * team, xkrt_thread_t * thread)
                                 (uintptr_t)src_chunk->ptr + c * chunk_size,
                                 chunk_size
                             );
+                            # endif
                         }
                         xkrt_sync(&runtime);
                     }
+
                     uint64_t tf = xkrt_get_nanotime();
 
                     if (iter >= 0)
@@ -816,7 +894,9 @@ mem_transfer_run_d2d(xkrt_team_t * team, xkrt_thread_t * thread)
             runtime.team_critical_begin(team);
 
         LOGGER_INFO("### From Device %u ###", src_device_global_id);
-        time.report<decltype(time)::pp_1zu_1bw>("Device", runtime.drivers.devices.n);
+        auto convert = [] (char * buffer, size_t buffer_size, int i) { snprintf(buffer, buffer_size, "%d", i); };
+        constexpr metric_t metric = transfer_mode == LATENCY ? METRIC_TIME : METRIC_BW;
+        time.report<metric>("Device", convert);
 
         if (mode == ALL)
             runtime.team_critical_end(team);
@@ -844,28 +924,34 @@ mem_transfer_run_d2d(xkrt_team_t * team, xkrt_thread_t * thread)
     return NULL;
 }
 
-static benchmark_node_t d2d_1_all = {
+static benchmark_node_t bw_d2d_1_all = {
     .name = "D2D-1-ALLGATHER",
     .desc = "Device (global) memory to device (global) memory bandwidth - 1 chunk sent in parallel between all pair of GPUs",
-    .run = foreach_device<mem_transfer_run_d2d<1, ALL>>
+    .run = foreach_device<mem_transfer_run_d2d<1, ALL, BANDWIDTH>>
 };
 
-static benchmark_node_t d2d_16_all = {
+static benchmark_node_t bw_d2d_16_all = {
     .name = "D2D-16-ALLGATHER",
     .desc = "Device (global) memory to device (global) memory bandwidth - 16 chunk sent in parallel between all pair of GPUs",
-    .run = foreach_device<mem_transfer_run_d2d<16, ALL>>
+    .run = foreach_device<mem_transfer_run_d2d<16, ALL, BANDWIDTH>>
 };
 
-static benchmark_node_t d2d_1_p2p = {
+static benchmark_node_t bw_d2d_1_p2p = {
     .name = "D2D-1-P2P",
     .desc = "Device (global) memory to device (global) memory bandwidth - 1 chunk sent P2P a pair of GPUs after the other",
-    .run = foreach_device<mem_transfer_run_d2d<1, ALL>>
+    .run = foreach_device<mem_transfer_run_d2d<1, P2P, BANDWIDTH>>
 };
 
-static benchmark_node_t d2d_16_p2p = {
+static benchmark_node_t bw_d2d_16_p2p = {
     .name = "D2D-16-P2P",
     .desc = "Device (global) memory to device (global) memory bandwidth - 16 chunk sent P2P a pair of GPUs after the other",
-    .run = foreach_device<mem_transfer_run_d2d<16, ALL>>
+    .run = foreach_device<mem_transfer_run_d2d<16, P2P, BANDWIDTH>>
+};
+
+static benchmark_node_t lat_d2d = {
+    .name = "D2D-LAT",
+    .desc = "Device (global) memory to device (global) memory latency",
+    .run  = foreach_device<mem_transfer_run_d2d<1, P2P, LATENCY>>
 };
 
 //////////////////////////////
@@ -878,16 +964,19 @@ typedef enum    direction_t
     D2H
 }               direction_t;
 
-template <direction_t direction, int nchunks>
+template <direction_t direction, int nchunks, transfer_mode_t transfer_mode>
 static void *
 mem_transfer_run(xkrt_team_t * team, xkrt_thread_t * thread)
 {
-    xkrt_device_global_id_t device_global_id = (xkrt_device_global_id_t) thread->tid;
+    xkrt_device_global_id_t device_global_id = thread->device_global_id;
 
     xkrt_device_t * device = runtime.device_get(device_global_id);
     assert(device);
+    assert(device->nmemories);
 
-    time_array_t<XKRT_DEVICE_MEMORIES_MAX, 11> time;
+    constexpr int niters = (transfer_mode == LATENCY) ? 1001 : (transfer_mode == BANDWIDTH) ? 11 : 0;
+    static_assert(niters);
+    time_array_t time(device->nmemories, niters);
     for (int i = 0 ; i < device->nmemories ; ++i)
     {
         xkrt_device_memory_info_t * meminfo = device->memories + i;
@@ -897,19 +986,16 @@ mem_transfer_run(xkrt_team_t * team, xkrt_thread_t * thread)
         /////////////////////
 
         // device alocation
-        const float                      f = runtime.conf.device.gpu_mem_percent / 100.0 * 0.99;
-        const size_t                  size = (meminfo->capacity * f);
-        const size_t            chunk_size = size / nchunks;
-        const xkrt_area_chunk_t    * chunk = device->memory_allocate_on(size, i);
+        constexpr size_t size = (transfer_mode == LATENCY) ? 1 : (transfer_mode == BANDWIDTH) ? (size_t) 1 * 512 * 1024 * 1024 : 0;
+        static_assert(size);
+        constexpr size_t chunk_size = size / nchunks;
+        const xkrt_area_chunk_t * chunk = runtime.memory_device_allocate(device_global_id, size);
         if (chunk == NULL)
             LOGGER_FATAL("Out of device memory");
 
         // host allocation
         void * host_mem = runtime.memory_host_allocate(device_global_id, size);
         xkbm_mem_touch(host_mem, size);
-
-        // wait for all devices to allocate
-        runtime.team_barrier(team);
 
         /////////////////////
         // do the transfer //
@@ -947,7 +1033,7 @@ mem_transfer_run(xkrt_team_t * team, xkrt_thread_t * thread)
                 {
                     const size_t size = chunk_size * nchunks;
                     const size_t bw = size / ((tf - t0) / 1e9);
-                    time.set(device_global_id, iter, bw);
+                    time.set(i, iter, bw);
                 }
             }
         }
@@ -967,36 +1053,52 @@ mem_transfer_run(xkrt_team_t * team, xkrt_thread_t * thread)
         runtime.team_critical_begin(team);
         {
             LOGGER_INFO("--- Device %u ---", device_global_id);
-            time.report<decltype(time)::pp_1zu_1bw>("Memory ID", device->nmemories);
+            auto convert = [] (char * buffer, size_t buffer_size, int i) { snprintf(buffer, buffer_size, "%d", i); };
+            constexpr metric_t metric = transfer_mode == LATENCY ? METRIC_TIME : METRIC_BW;
+            time.report<metric>("MemoryID", convert);
         }
         runtime.team_critical_end(team);
     }
 
+    runtime.team_barrier(team);
+
     return NULL;
 }
 
-static benchmark_node_t h2d_1 = {
+static benchmark_node_t bw_h2d_1 = {
     .name = "H2D-1",
     .desc = "Host memory to device (global) memory bandwidth",
-    .run = foreach_device<mem_transfer_run<H2D, 1>>
+    .run = foreach_device<mem_transfer_run<H2D, 1, BANDWIDTH>>
 };
 
-static benchmark_node_t d2h_1 = {
+static benchmark_node_t bw_d2h_1 = {
     .name = "D2H-1",
     .desc = "Device (global) to host memory memory bandwidth",
-    .run = foreach_device<mem_transfer_run<D2H, 1>>
+    .run = foreach_device<mem_transfer_run<D2H, 1, BANDWIDTH>>
 };
 
-static benchmark_node_t h2d_16 = {
+static benchmark_node_t bw_h2d_16 = {
     .name = "H2D-16",
     .desc = "Host memory to device (global) memory bandwidth with 16x chunks bulk copies",
-    .run = foreach_device<mem_transfer_run<H2D, 16>>
+    .run = foreach_device<mem_transfer_run<H2D, 16, BANDWIDTH>>
 };
 
-static benchmark_node_t d2h_16 = {
+static benchmark_node_t bw_d2h_16 = {
     .name = "D2H-16",
     .desc = "Device (global) to host memory memory bandwidth with 16x chunks bulk copies",
-    .run = foreach_device<mem_transfer_run<D2H, 16>>
+    .run = foreach_device<mem_transfer_run<D2H, 16, BANDWIDTH>>
+};
+
+static benchmark_node_t lat_h2d = {
+    .name = "H2D-LAT",
+    .desc = "Host memory to device (global) memory latency",
+    .run = foreach_device<mem_transfer_run<H2D, 1, LATENCY>>
+};
+
+static benchmark_node_t lat_d2h = {
+    .name = "D2H-LAT",
+    .desc = "Device (global) memory to host memory latency",
+    .run = foreach_device<mem_transfer_run<D2H, 1, LATENCY>>
 };
 
 /////////////////////
@@ -1027,6 +1129,16 @@ static benchmark_node_t allocation_device = {
     .enabled = 1
 };
 
+static benchmark_node_t latency = {
+    .name = "latency",
+    .desc = "Latency",
+    .enabled = 1
+};
+static benchmark_node_t bandwidth = {
+    .name = "bandwidth",
+    .desc = "Bandwidth",
+    .enabled = 1
+};
 static benchmark_node_t transfer = {
     .name = "transfer",
     .desc = "Transfer",
@@ -1088,14 +1200,20 @@ xkrt_benchmark_push(benchmark_node_t * parent)
     LINK(allocation_device, allocation_device_runtime_fragmented);
     LINK(allocation_device, allocation_device_runtime_mumps);
 
-    LINK(transfer, h2d_1);
-    LINK(transfer, h2d_16);
-    LINK(transfer, d2h_1);
-    LINK(transfer, d2h_16);
-    LINK(transfer, d2d_1_p2p);
-    LINK(transfer, d2d_16_p2p);
-    LINK(transfer, d2d_1_all);
-    LINK(transfer, d2d_16_all);
+    LINK(transfer, bandwidth);
+    LINK(bandwidth, bw_h2d_1);
+    LINK(bandwidth, bw_h2d_16);
+    LINK(bandwidth, bw_d2h_1);
+    LINK(bandwidth, bw_d2h_16);
+    LINK(bandwidth, bw_d2d_1_p2p);
+    LINK(bandwidth, bw_d2d_16_p2p);
+    LINK(bandwidth, bw_d2d_1_all);
+    LINK(bandwidth, bw_d2d_16_all);
+
+    LINK(transfer, latency);
+    LINK(latency, lat_h2d);
+    LINK(latency, lat_d2h);
+    LINK(latency, lat_d2d);
 }
 
 void

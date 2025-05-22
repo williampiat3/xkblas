@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:48 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2024/12/17 13:03:48 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/15 20:42:58 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -32,6 +32,8 @@ class impl_t
         void deinit(void);
 
         uintptr_t alloc(size_t size);
+        void pin_async(void * ptr, size_t size);
+        void pin_wait(void);
 
         /* kernels (async) */
         void gemm(
@@ -43,6 +45,16 @@ class impl_t
             const TYPE * beta,
                   TYPE * C, int ldc
         );
+
+	    void gemmt(
+            int uplo, int transa, int transb,
+            int m, int k,
+            const TYPE * alpha,
+            const TYPE * A, int lda,
+            const TYPE * B, int ldb,
+            const TYPE * beta,
+                  TYPE * C, int ldc
+	    );
 
         void
         trsm(
@@ -68,13 +80,27 @@ class impl_t
         copyscale(
             const BLAS_INT m, const BLAS_INT n,
             bool should_copy, int * IW,
-            const TYPE * D, const int ldd,
+                  TYPE * D, const int ldd,
                   TYPE * L, const int ldl,
                   TYPE * U, const int ldu
         );
 
         void
         coherent(
+            TYPE * M,
+            int m, int n,
+            int ld
+        );
+
+        void
+        replicate(
+            TYPE * M,
+            int m, int n,
+            int ld
+        );
+
+        void
+        preallocate(
             TYPE * M,
             int m, int n,
             int ld

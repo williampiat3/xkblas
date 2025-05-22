@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <rpereira@anl.gov.fr>                  .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/07 23:48:48 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/11 22:28:25 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -23,12 +23,13 @@
 # include <stdint.h>
 
 # include <xkrt/consts.h>
-# include <xkrt/task/dependency-domain.hpp>
+# include <xkrt/memory/access/dependency-domain.hpp>
 # include <xkrt/task/task-format.h>
 # include <xkrt/logger/logger.h>
 # include <xkrt/logger/todo.h>
-# include <xkrt/memory/access.hpp>
+# include <xkrt/memory/access/access.hpp>
 # include <xkrt/memory/cache-line-size.hpp>
+# include <xkrt/memory/access/coherency-controller.hpp>
 # include <xkrt/sync/spinlock.h>
 
 /* task states */
@@ -84,9 +85,9 @@ typedef enum    task_flags_t
     TASK_FLAG_DEPENDENT     = (1 << 0), // the task may have dependencies
     TASK_FLAG_DETACHABLE    = (1 << 1), // the task completion is associated with the completion of user-defined external events
     TASK_FLAG_DEVICE        = (1 << 2), // task task may execute on a device
-    TASK_FLAG_DOMAIN        = (1 << 3), // if this task may have dependent children tasks - in such case, it will have dependency domains
+    TASK_FLAG_DOMAIN        = (1 << 3), // if this task may have dependent children tasks - in such case, it will have a dependency and a memory domain
 
-    // TODO : support me in the future
+    // support me in the future
   // TASK_FLAG_UNDEFERED     = (1 << 1), // suspend the current task execution until that task completed
   // TASK_FLAG_PERSISTENT    = (1 << 5), // persistence
 
@@ -115,24 +116,11 @@ typedef struct  task_t
 
         /** Tasks currently do not support 'OpenMP private data' or 'kaapi/cilk stack' */
 
-# if 1
-
-        // TODO : remove these too, we only use parent to count children for sync()
-        // but we could instead increment a uint8_t counter, where threads stealing
-        // increment on first steal, decrement when stealing fails done
-        // -> complexity goes from n of child tasks to n of threads
-
         /* parent task */
         task_t * parent;
 
         /* children counter - number of threads with uncompleted tasks scheduled */
         std::atomic<uint32_t> cc;
-
-        # else
-
-        std::atomic_uint_least8_t tc;
-
-        # endif
 
         # ifndef NDEBUG
         char label[128];
@@ -147,11 +135,11 @@ typedef struct  task_t
 
 }               task_t;
 
-typedef int8_t task_wait_counter_type_t;
+typedef uint8_t task_wait_counter_type_t;
 typedef std::atomic<task_wait_counter_type_t> task_wait_counter_t;
 
-# define UNSPECIFIED_TASK_ACCESS ((task_access_counter_t)-1)
 typedef uint8_t task_access_counter_t;
+# define UNSPECIFIED_TASK_ACCESS ((task_access_counter_t)-1)
 # define TASK_MAX_ACCESSES (5)
 static_assert(TASK_MAX_ACCESSES < (1 << 8*sizeof(task_access_counter_t)));
 
@@ -182,12 +170,10 @@ typedef struct  task_det_info_t
 
 typedef struct  task_dev_info_t
 {
-    // TODO : targeted_device_id and ocr_access_index could share bits, because if 'targeted_device_id' is set, then 'ocr' is ignored
-
     /* worker id on where to schedule once ready (or 'UNSPECIFIED_DEVICE_GLOBAL_ID' if leaving the decision to the scheduler) */
     xkrt_device_global_id_t targeted_device_id;
 
-    // TODO : the 'ocr' field could be removed for tasks with no accesses
+    // TODO : move the 'ocr' field to the 'dep_info' : it is tight to accesses, not to a device
 
     /* execute on the device that owns a copy of the access at accesses[ocr_access_index]
      * If 'UNSPECIFIED_TASK_ACCESS', leave the decision to the scheduler */
@@ -202,13 +188,24 @@ typedef struct  task_dev_info_t
 /* info about domain of dependencies */
 typedef struct  task_dom_info_t
 {
-    /* the dependency domains */
-    std::vector<DependencyDomain *> domains;
+    /* dependency controller - only the thread currently executing the task may read this list */
+    std::vector<DependencyDomain *> deps;
 
-    task_dom_info_t() : domains(1) {
-        domains.clear();
+    /* memory controller for coherency - all threads may try to access this list */
+    std::vector<MemoryCoherencyController *> mccs;
+    spinlock_t mccs_lock;
+
+    task_dom_info_t() : deps(1), mccs(1), mccs_lock() {
+        deps.clear();
+        mccs.clear();
     }
+
 }               task_dom_info_t;
+
+DependencyDomain * task_get_dependency_domain(
+    task_t * task,
+    const access_t * access
+);
 
 /* fallback if wrong flags parameter - https://stackoverflow.com/questions/20461121/constexpr-error-at-compile-time-but-no-overhead-at-run-time */
 static size_t
@@ -377,32 +374,15 @@ TASK_ARGS(const task_t * task)
 // Methods to setup dependencies //
 ///////////////////////////////////
 
-/* retrieve the domain to use for the given access */
-static inline DependencyDomain *
-task_get_dependency_domain(task_t * task, const access_t * access)
-{
-    assert(task->flags & TASK_FLAG_DOMAIN);
-    task_dom_info_t * dom = TASK_DOM_INFO(task);
-
-    /* find previous deptree for that ld */
-    for (DependencyDomain * domain : dom->domains)
-        if (domain->can_resolve(access))
-            return domain;
-    return NULL;
-}
-
+/* pred precedes succ - call 'F(args)' if 'pred' isnt completed yet in a lock region */
+template <typename... Args>
 static inline void
-task_put_dependency_domain(task_t * task, DependencyDomain * domain)
-{
-    assert(task->flags & TASK_FLAG_DOMAIN);
-    task_dom_info_t * dom = TASK_DOM_INFO(task);
-    dom->domains.push_back(domain);
-}
-
-/* task task precedes the passed task */
-static inline int
-__task_precedes(task_t * pred, task_t * succ)
-{
+__task_precedes(
+    task_t * pred,
+    task_t * succ,
+    void (*F)(Args...),
+    Args... args
+) {
     assert(pred);
     assert(succ);
     assert(pred->state.value >= TASK_STATE_ALLOCATED);
@@ -410,7 +390,6 @@ __task_precedes(task_t * pred, task_t * succ)
     assert(pred->flags & TASK_FLAG_DEPENDENT);
     assert(succ->flags & TASK_FLAG_DEPENDENT);
 
-    int r = 0;
     if (pred->state.value < TASK_STATE_COMPLETED)
     {
         SPINLOCK_LOCK(pred->state.lock);
@@ -419,12 +398,37 @@ __task_precedes(task_t * pred, task_t * succ)
             {
                 task_dep_info_t * sdep = TASK_DEP_INFO(succ);
                 sdep->wc.fetch_add(1, std::memory_order_seq_cst);
-                r = 1;
+                F(std::forward<Args>(args)...);
             }
         }
         SPINLOCK_UNLOCK(pred->state.lock);
     }
-    return r;
+}
+
+static inline void
+__access_link(access_t * pred, access_t * succ)
+{
+    pred->successors.push_back(succ);
+}
+
+inline void
+__access_precedes(access_t * pred, access_t * succ)
+{
+    // succ must be a dependent task
+    assert(succ->task->flags & TASK_FLAG_DEPENDENT);
+
+    // succ must have a wc>0 at this point: we are still processing dependencies, it cannot be scheduled yet
+    assert(TASK_DEP_INFO(succ->task)->wc > 0);
+
+    // succ has reached the maximum number of dependencies
+    assert(TASK_DEP_INFO(succ->task)->wc < ((1 << (8 * sizeof(task_wait_counter_type_t))) - 1));
+
+    // avoid redundant edges
+    if (pred->successors.size() && pred->successors.back()->task == succ->task)
+        return ;
+
+    // set edge
+    __task_precedes(pred->task, succ->task, __access_link, pred, succ);
 }
 
 ////////////////////////////////////
@@ -455,6 +459,8 @@ __task_complete(
     void (*F)(Args..., task_t *),
     Args... args
 ) {
+    task->parent->cc.fetch_sub(1, std::memory_order_relaxed);
+
     assert(
         task->state.value == TASK_STATE_DATA_FETCHED ||
         task->state.value == TASK_STATE_READY
@@ -473,7 +479,6 @@ __task_complete(
     }
     SPINLOCK_UNLOCK(task->state.lock);
     assert(task->parent);
-    task->parent->cc.fetch_sub(1, std::memory_order_relaxed);
     if (task->flags & TASK_FLAG_DEPENDENT)
     {
         task_dep_info_t * dep = TASK_DEP_INFO(task);
@@ -579,4 +584,4 @@ __task_executed(
         __task_complete(task, F, args...);
 }
 
-#endif /* __XKRT_TASK_HPP__ */
+# endif /* __XKRT_TASK_HPP__ */

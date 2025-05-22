@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:43 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/05 02:34:46 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/04/21 21:55:04 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -17,8 +17,6 @@
 # include <xkrt/logger/logger.h>
 # include <xkrt/driver/stream.h>
 # include <xkrt/logger/todo.h>
-
-# pragma message(TODO "Make 'init' and 'deinit' methods too ? They are used by drivers, idk if we want C++ drivers...")
 
 const char *
 xkrt_stream_type_to_str(xkrt_stream_type_t type)
@@ -64,9 +62,6 @@ xkrt_stream_instruction_queue_init(
     queue->pos.w = 0;
 }
 
-// TODO : move methods to the driver instead
-
-# pragma message(TODO "Implement and use constructors instead of this routine")
 void
 xkrt_stream_init(
     xkrt_stream_t * stream,
@@ -129,11 +124,6 @@ xkrt_stream_t::instruction_new(
     return instr;
 }
 
-void
-xkrt_stream_t::complete(const xkrt_stream_instruction_counter_t i)
-{
-}
-
 int
 xkrt_stream_t::commit(xkrt_stream_instruction_t * instr)
 {
@@ -149,15 +139,14 @@ xkrt_stream_t::commit(xkrt_stream_instruction_t * instr)
         this->pending.size()
     );
 
+    this->unlock();
+
     return 0;
 }
 
 int
 xkrt_stream_t::launch_ready_instructions(void)
 {
-//    LOGGER_DEBUG("Launching ready instructions of stream %p of type `%s` (%d ready)",
-//            this, xkrt_stream_type_to_str(this->type), this->ready.size());
-
     assert(this->f_instruction_launch);
     assert(this->ready.pos.r <= this->ready.pos.w);
 
@@ -306,7 +295,6 @@ xkrt_stream_t::progress_pending_instructions(void)
         return 0;
 
     int err;
-    xkrt_stream_instruction_counter_t size = this->pending.pos.w - this->pending.pos.r;
     xkrt_stream_instruction_counter_t p    = this->pending.pos.r;
     xkrt_stream_instruction_counter_t okp  = this->pending.pos.r - 1;
 

@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/05/20 23:32:49 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/22 03:03:40 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -16,12 +16,12 @@
 
 # include <stdint.h>    /* uint64_t */
 
-# include <xkrt/xkrt-support.h>
+# include <xkrt/support.h>
 # include <xkrt/conf/conf.h>
 # include <xkrt/driver/driver-type.h>
-# include <xkrt/driver/thread.hpp>
 # include <xkrt/logger/todo.h>
 # include <xkrt/memory/cache-line-size.hpp>
+# include <xkrt/stats/stats.h>
 # include <xkrt/sync/mutex.h>
 # include <xkrt/task/task.hpp>
 
@@ -34,18 +34,24 @@ typedef enum    xkrt_device_state_t : uint8_t
     XKRT_DEVICE_STATE_CREATE      = 1,
     XKRT_DEVICE_STATE_INIT        = 2,
     XKRT_DEVICE_STATE_COMMIT      = 3,
-    XKRT_DEVICE_STATE_RUNNING     = 4,
-    XKRT_DEVICE_STATE_STOP        = 5,
-    XKRT_DEVICE_STATE_STOPPED     = 6,
-    XKRT_DEVICE_STATE_DESTROYED   = 7
+    XKRT_DEVICE_STATE_STOP        = 4,
+    XKRT_DEVICE_STATE_STOPPED     = 5,
+    XKRT_DEVICE_STATE_DESTROYED   = 6
 
 }               xkrt_device_state_t;
 
 /* Memory info of a device */
 typedef struct  xkrt_device_memory_info_t
 {
+    ///////////////////////////////////////
+    //  TO BE FILL BY THE DRIVER ON INIT //
+    ///////////////////////////////////////
+
     /* memory capacity */
     size_t capacity;
+
+    /* memory used */
+    size_t used;
 
     /* memory name */
     char name[32];
@@ -54,16 +60,11 @@ typedef struct  xkrt_device_memory_info_t
     struct {
         struct aml_area *area;
         struct aml_allocator *allocator;
-        void * ptr0;
-        size_t size0;
     } aml;
 
     /* chunk0 given by the driver to allocate memory */
-    struct {
-        size_t size;
-        uintptr_t device_ptr;
-    } chunk0;
-
+    void * ptr0;
+    size_t size0;
 }               xkrt_device_memory_info_t;
 
 typedef struct aml_allocator_chunk xkrt_area_chunk_t;
@@ -82,7 +83,7 @@ typedef struct  xkrt_device_t
     /* the driver type in [0..XKRT_DRIVER_TYPE_MAX[ */
     xkrt_driver_type_t driver_type;
 
-    /* driver device id in [0..ngpus_for_device] */
+    /* driver device id in [0..ndevices_for_device] */
     uint8_t driver_id;
 
     /* global device id in [0, XKRT_DEVICES_MAX[ - host is a virtual device of id 'XKRT_DEVICES_MAX' */
@@ -90,9 +91,6 @@ typedef struct  xkrt_device_t
 
     /* the device state */
     std::atomic<xkrt_device_state_t> state;
-
-    /* the device worker thread */
-    Thread * thread;
 
     /* affinity[i] - j-th bit is set to '1' if this device has an affinity 'i'
      * with 'j' (the lowest affinity, the better perf) */
@@ -147,37 +145,54 @@ typedef struct  xkrt_device_t
     // STREAM MANAGEMENT //
     ///////////////////////
 
-    /* number of iostream per type */
+    /* total number of stream (sum of count[:]) */
+    int nstreams_per_thread;
+
+    /* number of stream per type */
     int count[XKRT_STREAM_TYPE_ALL];
 
-    /* next stream fifo */
-    std::atomic<int> next[XKRT_STREAM_TYPE_ALL];
+    /* next thread to use for offloading an instruction */
+    std::atomic<uint8_t> next_thread;
+
+    /* next stream to use for the given thread and type */
+    std::atomic<int> next_stream[XKRT_MAX_THREADS_PER_DEVICE][XKRT_STREAM_TYPE_ALL];
 
     /* basic stream */
-    xkrt_stream_t ** streams[XKRT_STREAM_TYPE_ALL];
+    xkrt_stream_t ** streams[XKRT_MAX_THREADS_PER_DEVICE][XKRT_STREAM_TYPE_ALL];
 
-    /* initialize the offloader */
+    /* initialize the offloader (must be called once before any thread called the 'thread' version) */
     void offloader_init(
-        int (*f_stream_suggest)(int device_driver_id, xkrt_stream_type_t type),
+        int (*f_stream_suggest)(int device_driver_id, xkrt_stream_type_t type)
+    );
+
+    /* initialize a thread of the offloader */
+    void offloader_init_thread(
+        uint8_t device_tid,
         xkrt_stream_t * (*f_stream_create)(xkrt_device_t * device, xkrt_stream_type_t type, xkrt_stream_instruction_counter_t capacity)
     );
 
     /* poll the device for launching and progressing pending instructions in every streams */
-    int offloader_poll(void);
+    int offloader_poll(uint8_t device_tid);
 
     /* return true if the the streams for the given type are all empty */
-    bool offloader_streams_are_empty(const xkrt_stream_type_t stype) const;
+    bool offloader_streams_are_empty(uint8_t device_id, const xkrt_stream_type_t stype) const;
 
     /* get next stream to use for submitting an instruction for the given type */
-    xkrt_stream_t * offloader_stream_next(const xkrt_stream_type_t type);
+    void offloader_stream_next(
+        const xkrt_stream_type_t type,
+        xkrt_thread_t ** pthread,       /* OUT */
+        xkrt_stream_t ** pstream        /* OUT */
+    );
 
     /* launch ready instructions dispatching them in streams of the given type */
-    int offloader_stream_instructions_launch(const xkrt_stream_type_t stype);
+    int offloader_stream_instructions_launch(uint8_t device_id, const xkrt_stream_type_t stype);
 
-    /* progress pending instructions in streams of the given type. If blocking is true, also waits for the completion of pending instructions */
+    /* progress pending instructions in streams of the given type of the given thread.
+     * If blocking is true, also waits for the completion of pending instructions */
     template <bool blocking>
     int
     offloader_stream_instructions_progress(
+        uint8_t device_tid,
         const xkrt_stream_type_t stype
     ) {
         int err = 0;
@@ -185,9 +200,9 @@ typedef struct  xkrt_device_t
         unsigned int end = (stype == XKRT_STREAM_TYPE_ALL) ? XKRT_STREAM_TYPE_ALL : stype + 1;
         for (unsigned int s = bgn ; s < end ; ++s)
         {
-            for (unsigned int i = 0 ; i < this->count[s] ; ++i)
+            for (int i = 0 ; i < this->count[s] ; ++i)
             {
-                xkrt_stream_t * stream = this->streams[s][i];
+                xkrt_stream_t * stream = this->streams[device_tid][s][i];
                 assert(stream);
 
                 if (stream->pending.is_empty())
@@ -215,6 +230,7 @@ typedef struct  xkrt_device_t
     /* create a new instruction and lock the stream */
     void offloader_stream_instruction_new(
         const xkrt_stream_type_t stype,             /* IN  */
+              xkrt_thread_t ** pthread,             /* OUT */
               xkrt_stream_t ** pstream,             /* OUT */
         const xkrt_stream_instruction_type_t itype, /* IN  */
               xkrt_stream_instruction_t ** pinstr,  /* OUT */
@@ -223,7 +239,11 @@ typedef struct  xkrt_device_t
 
     /* commit an instruction previously returned with
      * "offloader_stream_instruction_new" and unlock the stream */
-    void offloader_stream_instruction_commit(xkrt_stream_t * stream, xkrt_stream_instruction_t * instr);
+    void offloader_stream_instruction_commit(
+        xkrt_thread_t * thread,
+        xkrt_stream_t * stream,
+        xkrt_stream_instruction_t * instr
+    );
 
     /* submit a kernel execution instruction */
     void offloader_stream_instruction_submit_kernel(
@@ -318,9 +338,11 @@ typedef struct  xkrt_device_t
         }
 
         /* create a new instruction and retrieve its offload stream */
+        xkrt_thread_t * thread;
         xkrt_stream_t * stream;
         xkrt_stream_instruction_t * instr;
-        this->offloader_stream_instruction_new(stype, &stream, itype, &instr, callback);
+        this->offloader_stream_instruction_new(stype, &thread, &stream, itype, &instr, callback);
+        assert(thread);
         assert(stream);
         assert(instr);
 
@@ -339,11 +361,34 @@ typedef struct  xkrt_device_t
             XKRT_STATS_INCR(stream->stats.transfered, host_view.m * host_view.n * host_view.sizeof_type);
         }
 
-        this->offloader_stream_instruction_commit(stream, instr);
+        this->offloader_stream_instruction_commit(thread, stream, instr);
 
         # undef IS_1D
         # undef IS_2D
     }
+
+    //////////////////////
+    // TASKS SUBMISSION //
+    //////////////////////
+
+    /* worker threads for that device */
+    xkrt_thread_t * threads[XKRT_MAX_THREADS_PER_DEVICE];
+
+    /* total number of threads */
+    std::atomic<uint8_t> nthreads;
+
+    /* the next thread to receive a task */
+    std::atomic<uint8_t> thread_next;
+
+    /* push a task to a thread of the device */
+    void push(task_t * const & task)
+    {
+        uint8_t tid = this->thread_next.fetch_add(1, std::memory_order_relaxed) % this->nthreads;
+        xkrt_thread_t * thread = this->threads[tid];
+        thread->deque.push(task);
+        thread->wakeup();
+    }
+
 }               xkrt_device_t;
 
 #endif /* __XKRT_DEVICE_HPP__ */

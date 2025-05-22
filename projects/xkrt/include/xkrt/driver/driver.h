@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:44 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/07 16:43:35 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/02 14:42:41 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -24,10 +24,18 @@
 # include <xkrt/driver/device.hpp>
 # include <xkrt/driver/driver-type.h>
 # include <xkrt/driver/stream.h>
+# include <xkrt/logger/metric.h>
 # include <xkrt/logger/todo.h>
 # include <xkrt/sync/mutex.h>
 
 # include <hwloc.h>
+
+typedef enum    xkrt_driver_module_format_t
+{
+    XKRT_DRIVER_MODULE_FORMAT_SPIRV,
+    XKRT_DRIVER_MODULE_FORMAT_NATIVE,
+    XKRT_DRIVER_MODULE_FORMAT_UNKWN
+}               xkrt_driver_module_format_t;
 
 typedef void * xkrt_driver_module_t;
 typedef void * xkrt_driver_module_fn_t;
@@ -37,17 +45,17 @@ typedef struct  xkrt_driver_t
     /* type */
     xkrt_driver_type_t type;
 
+    /* driver team */
+    xkrt_team_t team;
+
+    /* a barrier to synchronize all threads of the team and the main thread */
+    pthread_barrier_t barrier;
+
     /* devices */
     xkrt_device_t * devices[XKRT_DEVICES_MAX];
 
-    /* number of devices targeted, used in initialization */
-    volatile std::atomic<int> ndevices_targeted;
-
-    /* number of devices in the INIT state */
-    volatile std::atomic<int> ndevices_inited;
-
-    /* number of devices in the COMMIT state */
-    volatile std::atomic<int> ndevices_commited;
+    /* number of devices commited */
+    std::atomic<int> ndevices_commited;
 
     /////////////////////////////////////
     //  API TO IMPLEMENT BY THE DRIVER //
@@ -62,7 +70,7 @@ typedef struct  xkrt_driver_t
     ///////////////////////
     //  DRIVER LIFECYCLE //
     ///////////////////////
-    int (*f_init)(unsigned int ngpus);
+    int (*f_init)(unsigned int ndevices, bool use_p2p);
     void (*f_finalize)(void);
 
     /////////////////////////////////
@@ -82,14 +90,14 @@ typedef struct  xkrt_driver_t
     int (*f_device_destroy)(int device_driver_id);
 
     /* get device infos */
-    const char * (*f_device_info)(int device_driver_id);
+    void (*f_device_info)(int device_driver_id, char * buffer, size_t size);
 
     ////////////////////////////////
     //  MEMORY MANAGEMENT         //
     ////////////////////////////////
 
     /* retrieve memory infos */
-    void   (*f_memory_device_info)(int device_driver_id, xkrt_device_memory_info_t info[XKRT_DEVICES_MAX], int * nmemories);
+    void   (*f_memory_device_info)(int device_driver_id, xkrt_device_memory_info_t info[XKRT_DEVICE_MEMORIES_MAX], int * nmemories);
 
     /* allocate device memory */
     void * (*f_memory_device_allocate)(int device_driver_id, const size_t size, int area_idx);
@@ -136,13 +144,21 @@ typedef struct  xkrt_driver_t
     /////////////
     // MODULES //
     /////////////
-    xkrt_driver_module_t    (*f_module_load)(int device_driver_id, uint8_t * bin, size_t binsize);
+    xkrt_driver_module_t    (*f_module_load)(int device_driver_id, uint8_t * bin, size_t binsize, xkrt_driver_module_format_t format);
     void                    (*f_module_unload)(xkrt_driver_module_t module);
     xkrt_driver_module_fn_t (*f_module_get_fn)(xkrt_driver_module_t module, const char * name);
 
-}               xkrt_driver_t;
+    /////////////////////
+    // ENERGY COUNTER  //
+    /////////////////////
 
-void * xkrt_device_thread_main(void * a);
+    /* start power recording on the given device */
+    void (*f_power_start)(int device_driver_id, xkrt_power_t * pwr);
+
+    /* return time elapsed (in s.) and the power (in Watt) since last 'f_energy_power_start' call */
+    void (*f_power_stop)(int device_driver_id, xkrt_power_t * pwr);
+
+}               xkrt_driver_t;
 
 extern "C"
 xkrt_device_t * xkrt_driver_device_get(xkrt_driver_t * driver, xkrt_device_global_id_t driver_device_id);
@@ -163,21 +179,14 @@ typedef struct  xkrt_drivers_t
         /* number of devices */
         std::atomic<uint8_t> n;
 
+        /* next device id to use */
+        std::atomic<uint8_t> next_id;
+
         /* next worker to offload round robin mode */
         std::atomic<uint8_t> round_robin_device_global_id;
 
     } devices;
 
 }               xkrt_drivers_t;
-
-void
-xkrt_drivers_init(
-    xkrt_drivers_t * drivers,
-    int ngpus,
-    int drivers_mask,
-    void (*routine)(void * vargs, xkrt_driver_type_t driver_type, uint8_t device_driver_id),
-    void * vargs
-);
-void xkrt_drivers_deinit(xkrt_drivers_t * drivers);
 
 #endif /* __DRIVER_H__ */

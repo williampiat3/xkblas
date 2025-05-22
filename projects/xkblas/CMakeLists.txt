@@ -6,11 +6,9 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR}/cmake)
 SET(XKBLAS_NAME xkblas)
 project(${XKBLAS_NAME})
 
-message(STATUS "TODO: automate kernel files in the build")
-
 SET(XKBLAS_KERNELS copyscale gemm gemmt symm syr2k syrk trmm trsm)
-#SET(XKBLAS_KERNELS_PRECISIONS s c d z)
-SET(XKBLAS_KERNELS_PRECISIONS s)
+SET(XKBLAS_KERNELS_PRECISIONS s c d z)
+#SET(XKBLAS_KERNELS_PRECISIONS s d)
 
 # custom kernels
 SET(XKBLAS_CUDA_KERNELS copyscale)
@@ -79,8 +77,19 @@ SET(SOURCE_FILES
     ${CMAKE_SOURCE_DIR}/src/memory-alloc.cc
     ${CMAKE_SOURCE_DIR}/src/memory-coherent.cc
     ${CMAKE_SOURCE_DIR}/src/memory-invalidate.cc
+    ${CMAKE_SOURCE_DIR}/src/memory-preallocate.cc
+    ${CMAKE_SOURCE_DIR}/src/memory-register.cc
+    ${CMAKE_SOURCE_DIR}/src/memory-replicate.cc
     ${XKBLAS_KERNELS_SOURCE_FILES}
 )
+
+#########
+# RPATH #
+#########
+set(CMAKE_SKIP_BUILD_RPATH FALSE)
+set(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
+set(CMAKE_INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/lib")
 
 ###############
 # DEPENDENCES #
@@ -88,7 +97,6 @@ SET(SOURCE_FILES
 
 # XK Runtime
 find_package(XKRT REQUIRED)
-message(STATUS "Found XKRT: ${XKRT_INCLUDE_DIRS}")
 include_directories("${XKRT_INCLUDE_DIRS}")
 
 ##########
@@ -107,7 +115,7 @@ include_directories(src/)
 install(TARGETS ${XKBLAS_NAME} LIBRARY DESTINATION lib ARCHIVE DESTINATION lib)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/include/ DESTINATION include FILES_MATCHING PATTERN "*.h*")
 
-option(STRICT "Enable strict compilation mode" OFF)
+option(STRICT "Enable strict compilation mode" ON)
 if (STRICT)
     SET(STRICT_OPTIONS -Wfatal-errors -Werror=conversion -ftrapv -Wno-sign-conversion)
     target_compile_options(${XKBLAS_NAME} PRIVATE ${STRICT_OPTIONS})
@@ -117,18 +125,17 @@ endif()
 # DEPENDENCIES #
 ################
 
-find_package(CUBLAS)
-if (${CUBLAS_FOUND})
+option(USE_CUBLAS "Enable cublas" ON)
+if (USE_CUBLAS)
+		find_package(CUDA_DRIVER REQUIRED)
+    find_package(CUBLAS REQUIRED)
     include_directories("${CUBLAS_INCLUDE_DIRS}")
-    message(STATUS "Found Cublas: ${CUBLAS_INCLUDE_DIRS}")
     target_link_libraries(${XKBLAS_NAME} PRIVATE ${CUBLAS_LIBRARIES})
-else()
-    message(STATUS "Cublas not found")
 endif()
 
 # Cuda kernels
-option(ENABLE_CU "Enable the compilation of custom cuda kernels" ON)
-if (ENABLE_CU)
+option(USE_CUDA "Enable the compilation of custom cuda kernels" ON)
+if (USE_CUDA)
     enable_language(CUDA)
     set_source_files_properties(${XKBLAS_CUDA_KERNELS_SOURCE_FILES} PROPERTIES LANGUAGE CUDA)
     add_library(${XKBLAS_NAME}_kernels_cuda SHARED ${XKBLAS_CUDA_KERNELS_SOURCE_FILES})
@@ -137,30 +144,24 @@ if (ENABLE_CU)
     target_link_libraries(${XKBLAS_NAME} PRIVATE ${XKBLAS_NAME}_kernels_cuda)
 endif()
 
-find_package(CLBLAST)
-if (${CLBLAST_FOUND})
+option(USE_CLBLAST "Enable clblast" ON)
+if(USE_CLBLAST)
+    find_package(CLBLAST REQUIRED)
     add_compile_definitions(XKBLAS_SUPPORT_CLBLAST=1)
     include_directories("${CLBLAST_INCLUDE_DIRS}")
-    message(STATUS "Found CLBlast: ${CLBLAST_INCLUDE_DIRS}")
     target_link_libraries(${XKBLAS_NAME} PRIVATE ${CLBLAST_LIBRARIES})
-else()
-    message(STATUS "CLBlast not found")
 endif()
 
-find_package(ZE)
-if (${ZE_FOUND})
+option(USE_ZE "Use Level Zero" OFF)
+if (USE_ZE)
+    find_package(ZE REQUIRED)
     include_directories("${ZE_INCLUDE_DIRS}")
 endif()
 
-option(ENABLE_SYCL "Enable the compilation of Intel's BLAS via SYCL" OFF)
-if (ENABLE_SYCL)
-
-    # set sources
-    add_compile_definitions(XKBLAS_SUPPORT_SYCL=1)
-
-    # current impl relies on sycl ... no "zeBlas" equivalent to "cuBlas" :-(
+option(USE_SYCL "Use Sycl" OFF)
+if (USE_SYCL)
+    target_link_libraries( ${XKBLAS_NAME} PRIVATE ${SYCL_LIBRARIES} -fsycl)
     target_compile_options(${XKBLAS_NAME} PRIVATE -fsycl)
-
 endif()
 
 ################

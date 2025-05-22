@@ -5,7 +5,7 @@
 /*   Author: Romain PEREIRA <romain.pereira@inria.fr>              .'* *.'    */
 /*                                                              __/_*_*(_     */
 /*   Created: 2024/12/17 13:03:43 by Romain PEREIRA            / _______ \    */
-/*   Updated: 2025/03/10 14:10:28 by Romain PEREIRA            \_)     (_/    */
+/*   Updated: 2025/05/22 02:55:37 by Romain PEREIRA            \_)     (_/    */
 /*                                                                            */
 /*   License: CeCILL-C                                                        */
 /*                                                                            */
@@ -22,8 +22,10 @@
 # include <xkrt/driver/driver.h>
 # include <xkrt/driver/stream.h>
 # include <xkrt/logger/logger-ze.h>
+# include <xkrt/logger/metric.h>
 # include <xkrt/sync/bits.h>
 # include <xkrt/sync/mutex.h>
+# include <xkrt/support.h>
 
 # include <ze_api.h>
 # include <hwloc/levelzero.h>
@@ -43,29 +45,114 @@
 // them as global variable for now, there should only be 1 instances of a
 // driver right now
 
-static ze_driver_handle_t   ze_drivers[XKRT_DEVICES_MAX];
-static ze_context_handle_t  ze_contextes[XKRT_DEVICES_MAX];
-
-static xkrt_device_ze_t DEVICES[XKRT_DEVICES_MAX] = {};
-static uint32_t ze_n_devices = 0;
+// xkrt
+static xkrt_device_ze_t * DEVICES;
+static uint32_t n_devices = 0;
 
 static xkrt_device_ze_t *
 device_ze_get(int device_driver_id)
 {
     assert(device_driver_id >= 0);
-    assert(device_driver_id < ze_n_devices);
+    assert((uint32_t) device_driver_id < n_devices);
     return DEVICES + device_driver_id;
 }
 
-// set to '1' if Intel's subdevices should be mapped to a single xkrt device
-// if '0', then Intel's devices are mapped
-# define SUBDEVICE_TO_XKRT_DEVICE 1
+// ze core
+# define XKRT_ZE_MAX_DRIVERS 4
+static ze_driver_handle_t   ze_drivers[XKRT_ZE_MAX_DRIVERS];
+static uint32_t             ze_n_drivers;
+static ze_context_handle_t  ze_contextes[XKRT_ZE_MAX_DRIVERS];
+static ze_device_handle_t   ze_devices[XKRT_ZE_MAX_DRIVERS][XKRT_DEVICES_MAX];
+static uint32_t             ze_n_devices[XKRT_ZE_MAX_DRIVERS];
 
-static int
-XKRT_DRIVER_ENTRYPOINT(init)(unsigned int ngpus)
+# if XKRT_SUPPORT_ZES
+// ze sysman
+static uint32_t                 zes_n_drivers;
+static zes_driver_handle_t      zes_drivers[XKRT_ZE_MAX_DRIVERS];
+static uint32_t                 zes_n_devices[XKRT_ZE_MAX_DRIVERS];
+static zes_device_handle_t      zes_devices[XKRT_ZE_MAX_DRIVERS][XKRT_DEVICES_MAX];
+
+// zes indexing is different than ze, this convert
+static
+void convert_zes_device_to_ze_device(void)
 {
-    assert(0 < ngpus);
-    assert(ngpus <= XKRT_DEVICES_MAX);
+    // for each xkrt devices
+    for (unsigned int device_driver_id = 0 ; device_driver_id < n_devices ; ++device_driver_id)
+    {
+        // figure out the mapping ze to zes
+        xkrt_device_ze_t * device = device_ze_get(device_driver_id);
+        uint32_t ze_device_id = device->ze.index.device;
+
+        zes_uuid_t uuid = {};
+        memcpy(uuid.id, device->ze.properties.uuid.id, ZE_MAX_DEVICE_UUID_SIZE);
+
+        for (unsigned int zes_driver_id = 0; zes_driver_id < zes_n_drivers; ++zes_driver_id)
+        {
+            device->zes.device = nullptr;
+
+            zes_device_handle_t zes_device = nullptr;
+            ze_bool_t on_subdevice = false;
+            uint32_t subdevice_id = -1;
+            ZE_SAFE_CALL(zesDriverGetDeviceByUuidExp(zes_drivers[zes_driver_id], uuid, &zes_device, &on_subdevice, &subdevice_id));
+
+            if (zes_device)
+            {
+                for (unsigned int zes_device_id = 0 ; zes_device_id < zes_n_devices[zes_driver_id] ; ++zes_device_id)
+                {
+                    if (zes_device == zes_devices[zes_driver_id][zes_device_id])
+                    {
+                        if (on_subdevice)
+                            LOGGER_INFO("ZE device %2u is ZES device %u.%u", ze_device_id, zes_device_id, subdevice_id);
+                        else
+                            LOGGER_INFO("ZE device %2u is ZES device %2u", ze_device_id, zes_device_id);
+
+                        device->zes.index.device = zes_device_id;
+                        device->zes.index.driver = zes_driver_id;
+                        device->zes.index.on_subdevice = on_subdevice;
+                        device->zes.index.subdevice_id = subdevice_id;
+
+                        device->zes.device = zes_devices[zes_driver_id][zes_device_id];
+
+                        // memory
+                        ZE_SAFE_CALL(zesDeviceEnumMemoryModules(zes_device, &device->zes.memory.count, nullptr));
+                        assert(device->zes.memory.count <= XKRT_DEVICE_MEMORIES_MAX);    // if this fails, increase `XKRT_DEVICE_MEMORIES_MAX`
+                        device->zes.memory.count = MIN(device->zes.memory.count, XKRT_DEVICE_MEMORIES_MAX);
+                        ZE_SAFE_CALL(zesDeviceEnumMemoryModules(zes_device, &device->zes.memory.count, device->zes.memory.handles));
+
+                        // power
+                        # if 0
+                        uint32_t zes_pwr_handle_count;
+                        ZE_SAFE_CALL(zesDeviceEnumPowerDomains(device->zes.device, &zes_pwr_handle_count, NULL));
+
+                        assert(zes_pwr_handle_count == 3);
+                        ZE_SAFE_CALL(zesDeviceEnumPowerDomains(device->zes.device, &zes_pwr_handle_count, &device->zes.pwr.handle));
+                        # endif
+
+                        break ;
+                    }
+                }
+                if (device->zes.device == nullptr)
+                    LOGGER_FATAL("Could not map ZE device to ZES device");
+            }
+        }
+    }
+}
+
+# endif /* XKRT_SUPPORT_ZES */
+
+// see `ZE_FLAT_DEVICE_HIERARCHY` env variable
+static int
+XKRT_DRIVER_ENTRYPOINT(init)(
+    unsigned int ndevices_requested,
+    bool use_p2p
+) {
+    (void) use_p2p;
+
+    assert(0 < ndevices_requested);
+    assert(ndevices_requested <= XKRT_DEVICES_MAX);
+
+    DEVICES = (xkrt_device_ze_t *) calloc(XKRT_DEVICES_MAX, sizeof(xkrt_device_ze_t));
+    assert(DEVICES);
 
     # pragma message(TODO "We initialize all Intel drivers and devices here. Maybe make this a bit more lazy")
 
@@ -85,93 +172,130 @@ XKRT_DRIVER_ENTRYPOINT(init)(unsigned int ngpus)
         return 1;
 
     // get all drivers
-    uint32_t ze_n_drivers = ngpus; // i believe Intel API ensure at least 1 gpu per driver ?
+    ZE_SAFE_CALL(zeDriverGet(&ze_n_drivers, NULL));
+    assert(ze_n_drivers < sizeof(ze_drivers) / sizeof(*ze_drivers));
     ZE_SAFE_CALL(zeDriverGet(&ze_n_drivers, ze_drivers));
 
+    # if XKRT_SUPPORT_ZES
+    zes_init_flags_t zes_flags = ZES_INIT_FLAG_PLACEHOLDER;
+    ZE_SAFE_CALL(zesInit(zes_flags));
+
+    ZE_SAFE_CALL(zesDriverGet(&zes_n_drivers, NULL));
+    assert(ze_n_drivers == zes_n_drivers);
+
+    ZE_SAFE_CALL(zesDriverGet(&zes_n_drivers, zes_drivers));
+    # endif /* XKRT_SUPPORT_ZES */
+
     // get all device handles per driver
-    for (unsigned int ze_driver_id = 0 ; ze_driver_id < ze_n_drivers && ze_n_devices < ngpus ; ++ze_driver_id)
+    for (unsigned int ze_driver_id = 0 ; ze_driver_id < ze_n_drivers && n_devices < ndevices_requested ; ++ze_driver_id)
     {
+        // get the driver
+        ze_driver_handle_t ze_driver = ze_drivers[ze_driver_id];
+
         // Create context for driver
         ze_context_desc_t ze_context_desc = {
             .stype = ZE_STRUCTURE_TYPE_CONTEXT_DESC,
             .pNext = NULL,
             .flags = ZE_CONTEXT_FLAG_TBD
         };
-        ZE_SAFE_CALL(zeContextCreate(ze_drivers[ze_driver_id], &ze_context_desc, ze_contextes + ze_driver_id));
+        ZE_SAFE_CALL(zeContextCreate(ze_driver, &ze_context_desc, ze_contextes + ze_driver_id));
 
         // get devices handles
-        uint32_t ndevices = ngpus - ze_n_devices;
-        ze_device_handle_t ze_devices[XKRT_DEVICES_MAX];
-        ZE_SAFE_CALL(zeDeviceGet(ze_drivers[ze_driver_id], &ndevices, ze_devices));
+        ZE_SAFE_CALL(zeDeviceGet(ze_driver, &ze_n_devices[ze_driver_id], NULL));
+        ZE_SAFE_CALL(zeDeviceGet(ze_driver, &ze_n_devices[ze_driver_id], ze_devices[ze_driver_id]));
 
-        for (unsigned int i = 0 ; i < ndevices ; ++i)
+        # if XKRT_SUPPORT_ZES
+        // TODO: assuming that ze driver id == zes driver id, which is probably wrong, but fuck off honestly
+        unsigned int zes_driver_id = ze_driver_id;
+        zes_driver_handle_t zes_driver = zes_drivers[zes_driver_id];
+
+        // no choice but to get all zes device handle, as mapping differs...
+        ZE_SAFE_CALL(zesDeviceGet(zes_driver, &zes_n_devices[zes_driver_id], NULL));
+        ZE_SAFE_CALL(zesDeviceGet(zes_driver, &zes_n_devices[zes_driver_id], zes_devices[zes_driver_id]));
+        # endif /* XKRT_SUPPORT_ZES */
+
+        // sycl interop
+        # if XKRT_SUPPORT_ZE_SYCL_INTEROP
+        sycl::platform platform = sycl::make_platform<sycl::backend::ext_oneapi_level_zero>(ze_driver);
+        # endif /* XKRT_SUPPORT_ZE_SYCL_INTEROP */
+
+        // create xkrt devices
+        uint32_t n = MIN(ndevices_requested - n_devices, ze_n_devices[ze_driver_id]);
+        for (unsigned int ze_device_id = 0 ; ze_device_id < n ; ++ze_device_id)
         {
-            ze_device_handle_t ze_device = ze_devices[i];
+            ze_device_handle_t ze_device = ze_devices[ze_driver_id][ze_device_id];
 
-            # if SUBDEVICE_TO_XKRT_DEVICE
-            ze_device_handle_t ze_subdevices[XKRT_DEVICES_MAX];
-            uint32_t nsubdevices = ngpus - ze_n_devices;
-            zeDeviceGetSubDevices(ze_device, &nsubdevices, ze_subdevices);
+            // save handles
+            xkrt_device_ze_t * device = DEVICES + n_devices++;
+            device->ze.context = ze_contextes[ze_driver_id];
+            device->ze.driver  = ze_drivers[ze_driver_id];
+            device->ze.handle  = ze_device;
+            device->ze.index.device = ze_device_id;
+            device->ze.index.driver = ze_driver_id;
 
-            for (unsigned int j = 0; j < nsubdevices ; ++j)
-            {
-                ze_device_handle_t ze_device = ze_subdevices[j];
-            # endif
+            // get subdevice properties
+            device->ze.properties.stype = ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES;
+            ZE_SAFE_CALL(zeDeviceGetProperties(device->ze.handle, &device->ze.properties));
 
-                xkrt_device_ze_t * device = DEVICES + ze_n_devices;
+            // get memory properties
+            ZE_SAFE_CALL(zeDeviceGetMemoryProperties(device->ze.handle, &device->ze.memory.count, nullptr));
+            assert(device->ze.memory.count <= XKRT_DEVICE_MEMORIES_MAX);    // if this fails, increase `XKRT_DEVICE_MEMORIES_MAX`
+            device->ze.memory.count = MIN(device->ze.memory.count, XKRT_DEVICE_MEMORIES_MAX);
+            ZE_SAFE_CALL(zeDeviceGetMemoryProperties(device->ze.handle, &device->ze.memory.count, device->ze.memory.properties));
 
-                // save handles
-                device->ze_context = ze_contextes[ze_driver_id];
-                device->ze_driver  = ze_drivers[ze_driver_id];
-                device->ze_device  = ze_device;
+            # if XKRT_SUPPORT_ZE_SYCL_INTEROP
+            // sycl interop
+            device->sycl.device = sycl::ext::oneapi::level_zero::detail::make_device(platform, (ur_native_handle_t) ze_device);
 
-                // get subdevice properties
-                device->ze_device_properties.stype = ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES;
-                ZE_SAFE_CALL(zeDeviceGetProperties(device->ze_device, &device->ze_device_properties));
+            std::vector<sycl::device> sycl_devices(1);
+            sycl_devices[0] = device->sycl.device;
+            device->sycl.context = sycl::make_context<sycl::backend::ext_oneapi_level_zero>(sycl_devices, device->ze.context, 1);
+            # endif /* XKRT_SUPPORT_ZE_SYCL_INTEROP */
 
-                // get memory properties
-                device->memory.pcount = XKRT_DEVICE_MEMORIES_MAX;
-                ZE_SAFE_CALL(zeDeviceGetMemoryProperties(device->ze_device, &device->memory.pcount, device->memory.ze_properties));
-
-                if (++ze_n_devices == ngpus)
-                    return 0;
-
-            # if SUBDEVICE_TO_XKRT_DEVICE
-            }
-            # endif
+            if (n_devices == ndevices_requested)
+                break ;
         }
     }
+
+    # if XKRT_SUPPORT_ZES
+    convert_zes_device_to_ze_device();
+    # endif /* XKRT_SUPPORT_ZES */
 
     return 0;
 }
 
-const char *
-XKRT_DRIVER_ENTRYPOINT(device_info)(int device_driver_id)
-{
-    static char buffer[512];
-
+void
+XKRT_DRIVER_ENTRYPOINT(device_info)(
+    int device_driver_id,
+    char * buffer,
+    size_t size
+) {
     xkrt_device_ze_t * device = device_ze_get(device_driver_id);
+
+    char uuid[2 + 2 * ZE_MAX_DEVICE_UUID_SIZE + 1];
+    size_t pos = 0;
+    pos += snprintf(uuid + pos, sizeof(uuid) - pos, "0x");
+    for (int i = 0 ; i < ZE_MAX_DEVICE_UUID_SIZE ; ++i)
+        pos += snprintf(uuid + pos, sizeof(uuid) - pos, "%X", device->ze.properties.uuid.id[i]);
 
     snprintf(
         buffer,
-        sizeof(buffer),
+        size,
         "Level Zero device %2d - %s with %d slices of %d subslices of %d EUs of "
         "%d threads - %.2lfGB maximum alloc - core clock rate of %.2lfGHz - "
-        "timer resolution of %luns - deviceId(pci)=%d - uuid[%d]=%x",
+        "timer resolution of %luns - deviceId(pci)=%d - uuid=%s",
         device_driver_id,
-        device->ze_device_properties.name,
-        device->ze_device_properties.numSlices,
-        device->ze_device_properties.numSubslicesPerSlice,
-        device->ze_device_properties.numEUsPerSubslice,
-        device->ze_device_properties.numThreadsPerEU,
-        device->ze_device_properties.maxMemAllocSize / 1e9,
-        device->ze_device_properties.coreClockRate / 1e3,
-        device->ze_device_properties.timerResolution,
-        device->ze_device_properties.deviceId,
-        ZE_MAX_DEVICE_UUID_SIZE - 1,
-        device->ze_device_properties.uuid.id[ZE_MAX_DEVICE_UUID_SIZE - 1]
+        device->ze.properties.name,
+        device->ze.properties.numSlices,
+        device->ze.properties.numSubslicesPerSlice,
+        device->ze.properties.numEUsPerSubslice,
+        device->ze.properties.numThreadsPerEU,
+        device->ze.properties.maxMemAllocSize / 1e9,
+        device->ze.properties.coreClockRate / 1e3,
+        device->ze.properties.timerResolution,
+        device->ze.properties.deviceId,
+        uuid
     );
-    return buffer;
 }
 
 static void
@@ -182,6 +306,8 @@ XKRT_DRIVER_ENTRYPOINT(finalize)(void)
     // get all device handles per driver
     for (int i = 0 ; i < XKRT_DEVICES_MAX && ze_contextes[i] ; ++i)
         ZE_SAFE_CALL(zeContextDestroy(ze_contextes[i]));
+
+    free(DEVICES);
 }
 
 static const char *
@@ -193,7 +319,7 @@ XKRT_DRIVER_ENTRYPOINT(get_name)(void)
 static unsigned int
 XKRT_DRIVER_ENTRYPOINT(get_ndevices_max)(void)
 {
-    return ze_n_devices;
+    return n_devices;
 }
 
 static int
@@ -202,7 +328,7 @@ XKRT_DRIVER_ENTRYPOINT(device_cpuset)(hwloc_topology_t topology, cpu_set_t * sch
     xkrt_device_ze_t * device = device_ze_get(device_driver_id);
 
     hwloc_cpuset_t cpuset = hwloc_bitmap_alloc();
-    HWLOC_SAFE_CALL(hwloc_levelzero_get_device_cpuset(topology, device->ze_device, cpuset));
+    HWLOC_SAFE_CALL(hwloc_levelzero_get_device_cpuset(topology, device->ze.handle, cpuset));
     CPU_ZERO(schedset);
     HWLOC_SAFE_CALL(hwloc_cpuset_to_glibc_sched_affinity(topology, cpuset, schedset, sizeof(cpu_set_t)));
 
@@ -213,24 +339,25 @@ XKRT_DRIVER_ENTRYPOINT(device_cpuset)(hwloc_topology_t topology, cpu_set_t * sch
 static xkrt_device_t *
 XKRT_DRIVER_ENTRYPOINT(device_create)(xkrt_driver_t * driver, int device_driver_id)
 {
+    (void) driver;
     assert(device_driver_id >= 0 && device_driver_id < XKRT_DEVICES_MAX);
 
     xkrt_device_ze_t * device = device_ze_get(device_driver_id);
     assert(device->inherited.state == XKRT_DEVICE_STATE_DEALLOCATED);
 
     // query number of command queue groups
-    ZE_SAFE_CALL(zeDeviceGetCommandQueueGroupProperties(device->ze_device, &device->ncommandqueuegroups, NULL));
-    assert(device->ncommandqueuegroups);
+    ZE_SAFE_CALL(zeDeviceGetCommandQueueGroupProperties(device->ze.handle, &device->ze.ncommandqueuegroups, NULL));
+    assert(device->ze.ncommandqueuegroups);
 
     // query each group
-    device->ze_command_queue_group_properties = (ze_command_queue_group_properties_t *) malloc(sizeof(ze_command_queue_group_properties_t) * device->ncommandqueuegroups);
-    assert(device->ze_command_queue_group_properties);
-    ZE_SAFE_CALL(zeDeviceGetCommandQueueGroupProperties(device->ze_device, &device->ncommandqueuegroups, device->ze_command_queue_group_properties));
+    device->ze.command_queue_group_properties = (ze_command_queue_group_properties_t *) malloc(sizeof(ze_command_queue_group_properties_t) * device->ze.ncommandqueuegroups);
+    assert(device->ze.command_queue_group_properties);
+    ZE_SAFE_CALL(zeDeviceGetCommandQueueGroupProperties(device->ze.handle, &device->ze.ncommandqueuegroups, device->ze.command_queue_group_properties));
 
-    device->ze_command_queue_group_used = new std::atomic<uint32_t>[device->ncommandqueuegroups];
-    assert(device->ze_command_queue_group_used);
-    for (uint32_t i = 0 ; i < device->ncommandqueuegroups ; ++i)
-        device->ze_command_queue_group_used[i].store(0);
+    device->ze.command_queue_group_used = new std::atomic<uint32_t>[device->ze.ncommandqueuegroups];
+    assert(device->ze.command_queue_group_used);
+    for (uint32_t i = 0 ; i < device->ze.ncommandqueuegroups ; ++i)
+        device->ze.command_queue_group_used[i].store(0);
 
     return (xkrt_device_t *) device;
 }
@@ -246,14 +373,16 @@ static int
 XKRT_DRIVER_ENTRYPOINT(device_destroy)(int device_driver_id)
 {
     xkrt_device_ze_t * device = device_ze_get(device_driver_id);
-    delete [] device->ze_command_queue_group_used;
+    delete [] device->ze.command_queue_group_used;
     return 0;
 }
 
 /* Called for each device of the driver once they all have been initialized */
 static int
-XKRT_DRIVER_ENTRYPOINT(device_commit)(int device_driver_id, xkrt_device_global_id_bitfield_t * affinity)
-{
+XKRT_DRIVER_ENTRYPOINT(device_commit)(
+    int device_driver_id,
+    xkrt_device_global_id_bitfield_t * affinity
+) {
     // TODO: Intel API `zeDeviceGetP2PProperties` currently does not have a property about P2P performances
     // so instead, simply hard-code affinity for now
 
@@ -262,11 +391,13 @@ XKRT_DRIVER_ENTRYPOINT(device_commit)(int device_driver_id, xkrt_device_global_i
 
     int rank = 0;
     affinity[rank++] = (1 << device_global_id);
-# if SUBDEVICE_TO_XKRT_DEVICE
+
+# if 1
     xkrt_device_global_id_t subdevice_global_id = (device_global_id % 2 == 0) ? (device_global_id + 1) : (device_global_id - 1);
     affinity[rank++] =  (1 << subdevice_global_id);
     affinity[rank++] = (~affinity[0]) & (~affinity[1]);
 # else
+    LOGGER_IMPL("Set affinity, right now inter-stack link has the same affinity as xe link :-(");
     affinity[rank++] = ~affinity[0];
 # endif
     assert(rank <= XKRT_DEVICES_PERF_RANK_MAX);
@@ -274,9 +405,9 @@ XKRT_DRIVER_ENTRYPOINT(device_commit)(int device_driver_id, xkrt_device_global_i
     return 0;
 }
 
-////////////////
+////////////
 // STREAM //
-/////////////
+////////////
 
 static int
 XKRT_DRIVER_ENTRYPOINT(stream_instruction_launch)(
@@ -340,7 +471,7 @@ XKRT_DRIVER_ENTRYPOINT(stream_instruction_launch)(
                 .originZ = 0,
                 .width   = (uint32_t) width,
                 .height  = (uint32_t) height,
-                .depth   = 0
+                .depth   = 1
             };
 
             const uint32_t src_slice_pitch = 0;
@@ -350,7 +481,7 @@ XKRT_DRIVER_ENTRYPOINT(stream_instruction_launch)(
                 .originZ = 0,
                 .width   = (uint32_t) width,
                 .height  = (uint32_t) height,
-                .depth   = 0
+                .depth   = 1
             };
 
             ZE_SAFE_CALL(
@@ -376,9 +507,6 @@ XKRT_DRIVER_ENTRYPOINT(stream_instruction_launch)(
             return EINVAL;
     }
 
-    // TODO : how to use this ?
-    // ZE_SAFE_CALL(zeCommandListAppendEventReset(stream->ze.command.list, ze_event_handle));
-
     return err;
 }
 
@@ -399,12 +527,20 @@ XKRT_DRIVER_ENTRYPOINT(stream_suggest)(
     int device_driver_id,
     xkrt_stream_type_t stype
 ) {
+    (void) device_driver_id;
+
     switch (stype)
     {
         case (XKRT_STREAM_TYPE_KERN):
             return 8;
+
+        case (XKRT_STREAM_TYPE_H2D):
+        case (XKRT_STREAM_TYPE_D2H):
+        case (XKRT_STREAM_TYPE_D2D):
+            return 4;
+
         default:
-            return 2;
+            return 1;
     }
 }
 
@@ -438,7 +574,9 @@ XKRT_DRIVER_ENTRYPOINT(stream_instructions_progress)(
             {
                 res = zeEventQueryStatus(stream->ze.events.list[idx]);
                 if (res == ZE_RESULT_NOT_READY)
-                    sched_yield();
+                {
+                //    sched_yield();
+                }
                 else if (res == ZE_RESULT_SUCCESS)
                     return 0;
                 else
@@ -455,6 +593,7 @@ XKRT_DRIVER_ENTRYPOINT(stream_instructions_progress)(
     return EINPROGRESS;
 }
 
+# if 1
 template<typename T>
 static inline bool
 f_equals(
@@ -483,12 +622,12 @@ device_command_queue_group_next(
     uint32_t ordinal_with_least_queues = UINT32_MAX;
     uint32_t min_queues = UINT32_MAX;
 
-    for (uint32_t i = 0; i < device->ncommandqueuegroups; ++i)
+    for (uint32_t i = 0; i < device->ze.ncommandqueuegroups; ++i)
     {
-        ze_command_queue_group_properties_t * properties = device->ze_command_queue_group_properties + i;
+        ze_command_queue_group_properties_t * properties = device->ze.command_queue_group_properties + i;
         if (f((const ze_command_queue_group_property_flag_t &) properties->flags, flag))
         {
-            const uint32_t used = device->ze_command_queue_group_used[i].load();
+            const uint32_t used = device->ze.command_queue_group_used[i].load();
             if (used < min_queues)
             {
                 min_queues = used;
@@ -499,6 +638,7 @@ device_command_queue_group_next(
 
     return ordinal_with_least_queues;
 }
+# endif
 
 static xkrt_stream_t *
 XKRT_DRIVER_ENTRYPOINT(stream_create)(
@@ -508,11 +648,11 @@ XKRT_DRIVER_ENTRYPOINT(stream_create)(
 ) {
     assert(idevice);
 
-    uint8_t * mem = (uint8_t *) malloc(sizeof(xkrt_stream_ze_t));
-    assert(mem);
+    xkrt_stream_ze_t * stream = (xkrt_stream_ze_t *) malloc(sizeof(xkrt_stream_ze_t));
+    assert(stream);
 
     xkrt_stream_init(
-        (xkrt_stream_t *) mem,
+        (xkrt_stream_t *) stream,
         type,
         capacity,
         XKRT_DRIVER_ENTRYPOINT(stream_instruction_launch),
@@ -521,8 +661,11 @@ XKRT_DRIVER_ENTRYPOINT(stream_create)(
     );
 
     xkrt_device_ze_t * device = (xkrt_device_ze_t *) idevice;
-    xkrt_stream_ze_t * stream = (xkrt_stream_ze_t *) mem;
+    stream->ze.device = device;
 
+    // Round robin over copy engines
+
+    # if 0
     // convert xkrt stream type to a command queue group flag
     ze_command_queue_group_property_flag_t flag;
     switch (type)
@@ -545,10 +688,6 @@ XKRT_DRIVER_ENTRYPOINT(stream_create)(
             LOGGER_FATAL("Unknown stream type");
     }
 
-    # if 1
-    // Round robin over copy engines
-
-    // create command queue
     uint32_t ordinal = device_command_queue_group_next<ze_command_queue_group_property_flag_t, f_equals>(device, flag);
     if (ordinal == UINT32_MAX)
     {
@@ -556,15 +695,33 @@ XKRT_DRIVER_ENTRYPOINT(stream_create)(
         if (ordinal == UINT32_MAX)
             LOGGER_FATAL("No command queue group available for stream");
     }
+    # else
+    /* https://github.com/pmodels/mpich/blob/main/src/mpl/src/gpu/mpl_gpu_ze.c#L656-L660 */
+    uint32_t ordinal;
+    switch (type)
+    {
+        case (XKRT_STREAM_TYPE_KERN):
+        {
+            ordinal = 0;
+            break ;
+        }
+
+        case (XKRT_STREAM_TYPE_H2D):
+        case (XKRT_STREAM_TYPE_D2H):
+        case (XKRT_STREAM_TYPE_D2D):
+        {
+            ordinal = 1;
+            break ;
+        }
+
+        default:
+            LOGGER_FATAL("Unknown stream type");
+    }
+    # endif
 
     // retrieve group properties
-    const ze_command_queue_group_properties_t * properties = device->ze_command_queue_group_properties + ordinal;
-    uint32_t index = device->ze_command_queue_group_used[ordinal].fetch_add(1) % properties->numQueues;
-    # else
-    // use virtual copy engine
-    uint32_t ordinal = 0;
-    uint32_t index = 0;
-    # endif
+    const ze_command_queue_group_properties_t * properties = device->ze.command_queue_group_properties + ordinal;
+    uint32_t index = device->ze.command_queue_group_used[ordinal].fetch_add(1) % properties->numQueues;
 
     // get the next command queue index to use in the group
     const ze_command_queue_desc_t ze_command_queue_desc = {
@@ -574,14 +731,15 @@ XKRT_DRIVER_ENTRYPOINT(stream_create)(
         .index      = index,
         .flags      = ZE_COMMAND_QUEUE_FLAG_EXPLICIT_ONLY,
         .mode       = ZE_COMMAND_QUEUE_MODE_ASYNCHRONOUS,
-        .priority   = ZE_COMMAND_QUEUE_PRIORITY_PRIORITY_LOW    // TODO : maybe do one queue for each priority in 'device->ze_device_properties.maxCommandQueuePriority'
+        .priority   = ZE_COMMAND_QUEUE_PRIORITY_PRIORITY_LOW
     };
+    LOGGER_DEBUG("Creating stream of type `%4s` with (ordinal, index) = (%d, %d)", xkrt_stream_type_to_str(type), ordinal, index);
 
     # if 0 /* use a command list and command queue */
     ZE_SAFE_CALL(
         zeCommandQueueCreate(
-            device->ze_context,
-            device->ze_device,
+            device->ze.context,
+            device->ze.handle,
            &ze_command_queue_desc,
            &stream->ze.command.queue
         )
@@ -597,12 +755,26 @@ XKRT_DRIVER_ENTRYPOINT(stream_create)(
     # else /* use command list immediate */
     ZE_SAFE_CALL(
         zeCommandListCreateImmediate(
-            device->ze_context,
-            device->ze_device,
+            device->ze.context,
+            device->ze.handle,
            &ze_command_queue_desc,
            &stream->ze.command.list
         )
     );
+
+    # if XKRT_SUPPORT_ZE_SYCL_INTEROP
+    sycl::property_list props = {}; /* how to convert `ze_command_queue_desc` to `sycl::property_list` ? */
+    sycl::queue queue = sycl::make_queue<sycl::backend::ext_oneapi_level_zero>(
+        device->sycl.context,
+        device->sycl.device,
+        (ur_native_handle_t) stream->ze.command.list,
+        true,   /* immediate */
+        true,   /* keep ownership */
+        props
+    );
+    new (&stream->sycl.queue) sycl::queue(queue);
+    # endif /* XKRT_SUPPORT_ZE_SYCL_INTEROP */
+
     # endif
 
     // create event pool and events
@@ -613,17 +785,21 @@ XKRT_DRIVER_ENTRYPOINT(stream_create)(
         .count  = capacity
     };
     const uint32_t ndevices = 1;
-    ZE_SAFE_CALL(zeEventPoolCreate(device->ze_context, &ze_event_pool_desc, ndevices, &device->ze_device, &stream->ze.events.pool));
+    ZE_SAFE_CALL(zeEventPoolCreate(device->ze.context, &ze_event_pool_desc, ndevices, &device->ze.handle, &stream->ze.events.pool));
 
-    ze_event_desc_t event_desc = {
-        .stype  = ZE_STRUCTURE_TYPE_EVENT_DESC,
-        .signal = ZE_EVENT_SCOPE_FLAG_HOST,
-        .wait   = ZE_EVENT_SCOPE_FLAG_HOST
-    };
     stream->ze.events.list = (ze_event_handle_t *) malloc(sizeof(ze_event_handle_t) * capacity);
     assert(stream->ze.events.list);
     for (xkrt_stream_instruction_counter_t i = 0 ; i < capacity ; ++i)
+    {
+        ze_event_desc_t event_desc = {
+            .stype  = ZE_STRUCTURE_TYPE_EVENT_DESC,
+            .pNext  = NULL,
+            .index  = (uint32_t) i,
+            .signal = ZE_EVENT_SCOPE_FLAG_HOST,
+            .wait   = ZE_EVENT_SCOPE_FLAG_HOST
+        };
         ZE_SAFE_CALL(zeEventCreate(stream->ze.events.pool, &event_desc, stream->ze.events.list + i));
+    }
 
     return (xkrt_stream_t *) stream;
 }
@@ -645,6 +821,9 @@ XKRT_DRIVER_ENTRYPOINT(stream_delete)(
 static void *
 XKRT_DRIVER_ENTRYPOINT(memory_device_allocate)(int device_driver_id, const size_t size, int area_idx)
 {
+    if (size == 0)
+        return NULL;
+
     xkrt_device_ze_t * device = device_ze_get(device_driver_id);
 
     # if 1
@@ -656,7 +835,7 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_allocate)(int device_driver_id, const size_
     };
     const size_t alignment = 4 * sizeof(double);
     void * device_ptr = NULL;
-    ZE_SAFE_CALL(zeMemAllocDevice(device->ze_context, &device_desc, size, alignment, device->ze_device, &device_ptr));
+    ze_result_t res = zeMemAllocDevice(device->ze.context, &device_desc, size, alignment, device->ze.handle, &device_ptr);
     # else
 
     // TODO : cannot select memory ordinal with virtual/physical memory API
@@ -665,8 +844,8 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_allocate)(int device_driver_id, const size_
     size_t pagesize;
     ZE_SAFE_CALL(
         zeVirtualMemQueryPageSize(
-            device->ze_context,
-            device->ze_device,
+            device->ze.context,
+            device->ze.handle,
             size,
            &pagesize
         )
@@ -677,7 +856,7 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_allocate)(int device_driver_id, const size_
     void * device_ptr = NULL;
     ZE_SAFE_CALL(
         zeVirtualMemReserve(
-            device->ze_context,
+            device->ze.context,
             NULL,
             reserve_size,
            &device_ptr
@@ -695,8 +874,8 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_allocate)(int device_driver_id, const size_
     ze_physical_mem_handle_t ze_physical_mem_handle;
     ZE_SAFE_CALL(
         zePhysicalMemCreate(
-            device->ze_context,
-            device->ze_device,
+            device->ze.context,
+            device->ze.handle,
            &ze_physical_mem_desc,
            &ze_physical_mem_handle
         )
@@ -707,7 +886,7 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_allocate)(int device_driver_id, const size_
     const size_t offset = 0;
     ZE_SAFE_CALL(
         zeVirtualMemMap(
-            device->ze_context,
+            device->ze.context,
             device_ptr,
             size,
             ze_physical_mem_handle,
@@ -717,40 +896,100 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_allocate)(int device_driver_id, const size_
     );
     # endif
 
-    ZE_SAFE_CALL(
-        zeContextMakeMemoryResident(
-            device->ze_context,
-            device->ze_device,
-            device_ptr, size
-        )
-    );
+    if (res == ZE_RESULT_SUCCESS)
+    {
+        res = zeContextMakeMemoryResident(device->ze.context, device->ze.handle, device_ptr, size);
+        if (res == ZE_RESULT_SUCCESS)
+            return device_ptr;
 
-    return device_ptr;
+        ZE_SAFE_CALL(zeMemFree(device->ze.context, device_ptr));
+    }
+
+    return NULL;
 }
 
 static void
 XKRT_DRIVER_ENTRYPOINT(memory_device_deallocate)(int device_driver_id, void * ptr, const size_t size, int area_idx)
 {
-    xkrt_device_ze_t * device = device_ze_get(device_driver_id);
-    ZE_SAFE_CALL(zeMemFree(device->ze_context, ptr));
+    (void) size;
+    (void) area_idx;
+    if (ptr)
+    {
+        xkrt_device_ze_t * device = device_ze_get(device_driver_id);
+
+        // from level zero spec:
+        //  The application may free the memory without evicting; the memory is implicitly evicted when freed.
+        ZE_SAFE_CALL(zeMemFree(device->ze.context, ptr));
+    }
 }
 
+// TODO
+//
+// WARNING 1
+//  If built with `XKRT_SUPPORT_ZES` - then 2 memory areas will be reported (the HBM of each tile) - whatever the `ZE_FLAT_DEVICE_HIERARCHY`
+//  Otherwise, it will report 1 memory of 128GB virtualizing the 2 HBM with `ZE_FLAT_DEVICE_HIERARCHY=COMPOSITE` - or 1 memory of 64GB if `ZE_FLAT_DEVICE_HIERARCHY=FLAT` that is the stack HBM
 static void
-XKRT_DRIVER_ENTRYPOINT(memory_device_info)(int device_driver_id, xkrt_device_memory_info_t info[XKRT_DEVICES_MAX], int * nmemories)
-{
+XKRT_DRIVER_ENTRYPOINT(memory_device_info)(
+    int device_driver_id,
+    xkrt_device_memory_info_t info[XKRT_DEVICE_MEMORIES_MAX],
+    int * nmemories
+) {
     xkrt_device_ze_t * device = device_ze_get(device_driver_id);
-    info->capacity = device->ze_device_properties.maxMemAllocSize;
-    *nmemories = device->memory.pcount;
-    for (int i = 0 ; i < device->memory.pcount && i < XKRT_DEVICE_MEMORIES_MAX ; ++i)
+
+    # if XKRT_SUPPORT_ZES
+
+    // TODO: how to get memory mapping to subdevice ? we currently cannot, so
+    // hardcode 1 memory per device and assume sysman reports in subdevice
+    // index order...
+    unsigned int zes_memory_offset;
+    if (device->zes.index.on_subdevice)
     {
-        info[i].capacity = device->memory.ze_properties[i].totalSize;
-        strncpy(info[i].name, device->memory.ze_properties[i].name, MIN(sizeof(device->memory.ze_properties[i].name), sizeof(info[i].name)));
+       *nmemories = 1;
+        zes_memory_offset = device->zes.index.subdevice_id;
+        // *nmemories = device->zes.memory.count;
+        // zes_memory_offset = 0;
+    }
+    else
+    {
+        *nmemories = device->zes.memory.count;
+        zes_memory_offset = 0;
+    }
+
+    for (uint32_t i = 0 ; i < *nmemories && i < XKRT_DEVICE_MEMORIES_MAX ; ++i)
+    {
+        // TODO: how to get memory name with zes ? because most likely ze
+        // memory mapping is different from zes memory mapping...
+        strncpy(info[i].name, "(null)", sizeof(info[i].name));
+
+        assert(i + zes_memory_offset < device->zes.memory.count);
+        zes_mem_handle_t memory = device->zes.memory.handles[i + zes_memory_offset];
+        zes_mem_state_t state = {
+            .stype = ZES_STRUCTURE_TYPE_MEM_STATE,
+            .pNext = NULL,
+            .health = ZES_MEM_HEALTH_UNKNOWN,
+            .free = 0,
+            .size = 0,
+        };
+        ZE_SAFE_CALL(zesMemoryGetState(memory, &state));
+        info[i].used = state.size - state.free;
+        info[i].capacity = state.size;
+    }
+
+    # else
+
+    *nmemories = device->ze.memory.count;
+    for (uint32_t i = 0 ; i < *nmemories && i < XKRT_DEVICE_MEMORIES_MAX ; ++i)
+    {
+        strncpy(info[i].name, device->ze.memory.properties[i].name, MIN(sizeof(device->ze.memory.properties[i].name), sizeof(info[i].name)));
+        info[i].used = SIZE_MAX;
+        info[i].capacity = device->ze.memory.properties[i].totalSize;
+
         const ze_device_mem_alloc_flag_t device_flags = ZE_DEVICE_MEM_ALLOC_FLAG_BIAS_CACHED;
         const int ordinal = i;
         const size_t alignment = 4 * sizeof(double);
         AML_SAFE_CALL(
             aml_area_ze_device_create(
-                &info->aml.area,
+                &info[i].aml.area,
                 device->ze_device,
                 ordinal,
                 device_flags,
@@ -759,6 +998,8 @@ XKRT_DRIVER_ENTRYPOINT(memory_device_info)(int device_driver_id, xkrt_device_mem
             )
         );
     }
+
+    # endif /* XKRT_SUPPORT_ZES */
 }
 
 static void *
@@ -774,7 +1015,7 @@ XKRT_DRIVER_ENTRYPOINT(memory_host_allocate)(
         // .flags = ZE_HOST_MEM_ALLOC_FLAG_BIAS_CACHED | ZE_HOST_MEM_ALLOC_FLAG_BIAS_INITIAL_PLACEMENT | ZE_HOST_MEM_ALLOC_FLAG_BIAS_WRITE_COMBINED
     };
     void * ptr;
-    ZE_SAFE_CALL(zeMemAllocHost(device->ze_context, &host_desc, size, 64, (void **) &ptr));
+    ZE_SAFE_CALL(zeMemAllocHost(device->ze.context, &host_desc, size, 64, (void **) &ptr));
     return ptr;
 }
 
@@ -787,20 +1028,39 @@ XKRT_DRIVER_ENTRYPOINT(memory_host_deallocate)(
     (void) size;
 
     xkrt_device_ze_t * device = device_ze_get(device_driver_id);
-    ZE_SAFE_CALL(zeMemFree(device->ze_context, mem));
+    ZE_SAFE_CALL(zeMemFree(device->ze.context, mem));
 }
 
 xkrt_driver_module_t
 XKRT_DRIVER_ENTRYPOINT(module_load)(
     int device_driver_id,
     uint8_t * bin,
-    size_t binsize
+    size_t binsize,
+    xkrt_driver_module_format_t format
 ) {
+    ze_module_format_t ze_format;
+    switch (format)
+    {
+        case (XKRT_DRIVER_MODULE_FORMAT_SPIRV):
+        {
+            ze_format = ZE_MODULE_FORMAT_IL_SPIRV;
+            break ;
+        }
+
+        case (XKRT_DRIVER_MODULE_FORMAT_NATIVE):
+        {
+            ze_format = ZE_MODULE_FORMAT_NATIVE;
+            break ;
+        }
+
+        default:
+            LOGGER_FATAL("Unknown format");
+    }
     xkrt_device_ze_t * device = device_ze_get(device_driver_id);
     ze_module_desc_t desc = {
         .stype = ZE_STRUCTURE_TYPE_MODULE_DESC,
         .pNext = NULL,
-        .format = ZE_MODULE_FORMAT_IL_SPIRV,
+        .format = ze_format,
         .inputSize = binsize,
         .pInputModule = bin,
         .pBuildFlags = NULL,
@@ -809,11 +1069,55 @@ XKRT_DRIVER_ENTRYPOINT(module_load)(
 
     // TODO : build log
     xkrt_driver_module_t module = NULL;
-    ZE_SAFE_CALL(zeModuleCreate(device->ze_context, device->ze_device, &desc, (ze_module_handle_t *) &module, NULL));
+    ZE_SAFE_CALL(zeModuleCreate(device->ze.context, device->ze.handle, &desc, (ze_module_handle_t *) &module, NULL));
     assert(module);
 
     return module;
 }
+
+# if XKRT_SUPPORT_ZES
+
+void
+XKRT_DRIVER_ENTRYPOINT(power_start)(int device_driver_id, xkrt_power_t * pwr)
+{
+    // problem is, there is multiple power handle for a ze device: which one to use ?
+    LOGGER_FATAL("Not implemented");
+
+    xkrt_device_ze_t * device = device_ze_get(device_driver_id);
+    assert(device);
+    assert(pwr);
+
+    pwr->priv.t1 = xkrt_get_nanotime();
+    zes_power_energy_counter_t * e1 = (zes_power_energy_counter_t *) &pwr->priv.c1;
+    ZE_SAFE_CALL(zesPowerGetEnergyCounter(device->zes.pwr.handle, e1));
+
+    // if this fails, increase sizeof pwr->priv.c1
+    static_assert(sizeof(zes_power_energy_counter_t) <= sizeof(pwr->priv.c1));
+}
+
+void
+XKRT_DRIVER_ENTRYPOINT(power_stop)(int device_driver_id, xkrt_power_t * pwr)
+{
+    // problem is, there is multiple power handle for a ze device: which one to use ?
+    LOGGER_FATAL("Not implemented");
+
+    xkrt_device_ze_t * device = device_ze_get(device_driver_id);
+    assert(device);
+
+    zes_power_energy_counter_t * e1 = (zes_power_energy_counter_t *) &pwr->priv.c1;
+    zes_power_energy_counter_t * e2 = (zes_power_energy_counter_t *) &pwr->priv.c2;
+
+    ZE_SAFE_CALL(zesPowerGetEnergyCounter(device->zes.pwr.handle, e2));
+    pwr->priv.t2 = xkrt_get_nanotime();
+
+    double uJ = (double) (e2->energy - e1->energy);
+    double  J = uJ / (double)1e6;
+    double  s = (pwr->priv.t2 - pwr->priv.t1) / (double) 1e9;
+    pwr->dt = s;
+    pwr->P  = J / s;
+}
+
+# endif /* XKRT_SUPPORT_ZES */
 
 void
 XKRT_DRIVER_ENTRYPOINT(module_unload)(
@@ -832,7 +1136,7 @@ XKRT_DRIVER_ENTRYPOINT(module_get_fn)(
         .stype = ZE_STRUCTURE_TYPE_KERNEL_DESC,
         .pNext = NULL,
         .flags = ZE_KERNEL_FLAG_FORCE_RESIDENCY,
-        .pKernelName = "empty_kernel"
+        .pKernelName = name
     };
     ZE_SAFE_CALL(zeKernelCreate((ze_module_handle_t) module, &desc, (ze_kernel_handle_t *) &fn));
     assert(fn);
@@ -845,7 +1149,7 @@ XKRT_DRIVER_ENTRYPOINT(module_get_fn)(
 xkrt_driver_t *
 XKRT_DRIVER_ENTRYPOINT(create_driver)(void)
 {
-    xkrt_driver_ze_t * driver = (xkrt_driver_ze_t *) malloc(sizeof(xkrt_driver_ze_t));
+    xkrt_driver_ze_t * driver = (xkrt_driver_ze_t *) calloc(1, sizeof(xkrt_driver_ze_t));
     assert(driver);
 
     # define REGISTER(func) driver->super.f_##func = XKRT_DRIVER_ENTRYPOINT(func)
@@ -882,6 +1186,11 @@ XKRT_DRIVER_ENTRYPOINT(create_driver)(void)
     REGISTER(module_load);
     REGISTER(module_unload);
     REGISTER(module_get_fn);
+
+    # if XKRT_SUPPORT_ZES
+    REGISTER(power_start);
+    REGISTER(power_stop);
+    # endif /* XKRT_SUPPORT_ZES */
 
     # undef REGISTER
 

@@ -65,7 +65,7 @@ bench_pointer_get_attribute(benchmark_node_t * node)
     };
 
     constexpr size_t N = sizeof(attributes) / sizeof(CUpointer_attribute);
-    time_array_t<N, 1023> time;
+    time_array_t time(N, 1023);
 
     // allocate some memory to populate cuda allocator
     CUdeviceptr ptrs[24];
@@ -99,7 +99,7 @@ bench_pointer_get_attribute(benchmark_node_t * node)
         }
     }
 
-    auto convert = [] (int i) {
+    auto convert = [] (char * buffer, size_t buffer_size, int i) {
         const char * attributes_name[] = {
             "CONTEXT",
             "MEMORY_TYPE",
@@ -123,7 +123,7 @@ bench_pointer_get_attribute(benchmark_node_t * node)
             "MEMORY_BLOCK_ID",
             // "IS_HW_DECOMPRESS_CAPABLE"
         };
-        return attributes_name[i];
+        snprintf(buffer, buffer_size, "%s", attributes_name[i]);
     };
     time.report<METRIC_TIME>("Attribute", convert);
 
@@ -138,11 +138,7 @@ bench_pointer_get_attribute(benchmark_node_t * node)
 static benchmark_node_t pointer_get_attribute = {
     .name = "pointer_get_attribute",
     .desc = "cuPointerGetAttribute overheads",
-    .parent = NULL,
-    .children = { NULL },
-    .nchildren = 0,
     .run = bench_pointer_get_attribute,
-    .enabled = 1
 };
 
 /////////////////////
@@ -167,8 +163,8 @@ bench_register_memory(benchmark_node_t * bench)
         {              "Portable",               "Mapped",               "IoMemory",               "ReadOnly"}
     );
 
-    time_array_t<32, 5>   register_time;
-    time_array_t<32, 5> unregister_time;
+    time_array_t   register_time(32, 5);
+    time_array_t unregister_time(32, 5);
 
     for (auto flags : combinator)
     {
@@ -213,24 +209,16 @@ bench_register_memory(benchmark_node_t * bench)
 static benchmark_node_t register_memory = {
     .name = "register-memory",
     .desc = "Host memory registration cost",
-    .parent = NULL,
-    .children = { NULL },
-    .nchildren = 0,
-    .run = bench_register_memory,
-    .enabled = 1
+    .run = bench_register_memory
 };
 
 /////////////////////
 // CUDA BENCHMARKS //
 /////////////////////
 
-static benchmark_node_t cuda_benchmarks = {
+static benchmark_node_t cuda = {
     .name = "cuda",
     .desc = "Metrics on Cuda-supported devices",
-    .parent = NULL,
-    .children = { NULL },
-    .nchildren = 0,
-    .run = NULL,
     .enabled = 1
 };
 
@@ -244,9 +232,11 @@ cuda_benchmark_push(benchmark_node_t * parent)
         return ;
     }
 
-    benchmark_push_children(parent, &cuda_benchmarks);
-    benchmark_push_children(&cuda_benchmarks, &register_memory);
-    benchmark_push_children(&cuda_benchmarks, &pointer_get_attribute);
+    benchmark_push_children(parent, &cuda);
+    # define LINK(X, Y) benchmark_push_children(&X, &Y)
+
+    LINK(cuda, register_memory);
+    LINK(cuda, pointer_get_attribute);
 }
 
 void
