@@ -114,6 +114,12 @@
 #define U(m, n) U##h,  m,  n
 
 #define MIN(a,b) (((a) < (b)) ? (a) : (b))
+extern int xkblas_zcopyscale_native(
+	size_t m, size_t n, bool should_copy,
+	int* IW,
+	Complex64_t* D, size_t ldd,
+	Complex64_t* L, size_t ldl,
+	Complex64_t* U, size_t ldu);
 
 int xkblas_zcopyscale_async(
 	size_t M, size_t N, bool should_copy,
@@ -148,8 +154,6 @@ int xkblas_zcopyscale_async(
 	}
 	
 	// TODO check if something to do ... n_cols > 0 
-		
-
   xkblas_context_t* xkctxt = xkblas_context_get();
 
 	// get default tile size and initialize internal descriptor if not yet	
@@ -233,18 +237,34 @@ int xkblas_zcopyscale_async(
 	for( int blockIdx_m = 0; blockIdx_m < Lh->nt; blockIdx_m++ )
 	{
 		int m = MIN(M - blockIdx_m * Lh->nb, Lh->nb);
+		bool has_prev = false;
 		for( int blockIdx_n = 0; blockIdx_n < Lh->mt; blockIdx_n++ )
 		{
 			int n = MIN(N - blockIdx_n * Lh->mb, Lh->mb);
-			INSERT_TASK_zcopyscale(m,n,should_copy,
-			//	NULL, 0, 0,
-				D(blockIdx_n, blockIdx_n), ldd,
-				L(blockIdx_n, blockIdx_m), ldl,
-				U(blockIdx_m, blockIdx_n), ldu );
-			//	D(n,n), ldd, 
-			//	L(m,n), ldl, 
-			//	U(n,m), ldu );
 
+			if( IW[ blockIdx_n * Lh->mb + n - 1 ] <= 0 )
+			{
+				int n2 = MIN(N - (blockIdx_n+1) * Lh->mb, Lh->mb);
+				INSERT_TASK_zcopyscale2(m,n,n2,should_copy, has_prev,
+					IW + (blockIdx_n * Lh->mb),
+          D(blockIdx_n  , blockIdx_n  ), ldd,
+          D(blockIdx_n+1, blockIdx_n  ), ldd,
+          D(blockIdx_n+1, blockIdx_n+1), ldd,
+          L(blockIdx_n  , blockIdx_m  ), ldl,
+          L(blockIdx_n+1, blockIdx_m  ), ldl,
+          U(blockIdx_m  , blockIdx_n  ), ldu,
+          U(blockIdx_m  , blockIdx_n+1), ldu );
+        has_prev = true;
+			}
+			else
+			{
+				INSERT_TASK_zcopyscale(m,n,should_copy, has_prev,
+					IW + (blockIdx_n * Lh->mb),
+					D(blockIdx_n, blockIdx_n), ldd,
+					L(blockIdx_n, blockIdx_m), ldl,
+					U(blockIdx_m, blockIdx_n), ldu );
+				has_prev = false;
+			}
 		}
 	}
 	NVTX_POP

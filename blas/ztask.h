@@ -134,12 +134,22 @@ void register_format_zswap(void);
 
 #if XKBLAS_BUILD_COPYSCALE==1
 void INSERT_TASK_zcopyscale(
-	size_t m, size_t n, bool should_copy,
+	size_t m, size_t n, bool should_copy, bool has_prev, int* IW,
 	xkblas_matrix_descr_t *D, size_t Dm, size_t Dn, size_t ldd,
 	xkblas_matrix_descr_t *L, size_t Lm, size_t Ln, size_t ldl,
 	xkblas_matrix_descr_t *U, size_t Um, size_t Un, size_t ldu
 );
 void register_format_zcopyscale(void);
+void INSERT_TASK_zcopyscale2(
+	size_t m, size_t n, size_t n2, bool should_copy, bool has_prev, int* IW_loc,
+	xkblas_matrix_descr_t *Dh , size_t Dm , size_t Dn , size_t ldd ,
+	xkblas_matrix_descr_t *Dh2, size_t Dm2, size_t Dn2, size_t ldd2,
+	xkblas_matrix_descr_t *Dh3, size_t Dm3, size_t Dn3, size_t ldd3,
+	xkblas_matrix_descr_t *Lh , size_t Lm , size_t Ln , size_t ldl ,
+	xkblas_matrix_descr_t *Lh2, size_t Lm2, size_t Ln2, size_t ldl2,
+	xkblas_matrix_descr_t *Uh , size_t Um , size_t Un , size_t ldu ,
+	xkblas_matrix_descr_t *Uh2, size_t Um2, size_t Un2, size_t ldu2 );
+void register_format_zcopyscale2(void);
 #endif // XKBLAS_BUILD_COPYSCALE
 #endif
 

@@ -34,7 +34,7 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} ${BL
 # Bootstrap 
 set(BLAS_FUNCTION_LIST gemm gemmt trsm trmm syrk syr2k symm herk her2k hemm)
 if (XKBLAS_BUILD_COPYSCALE)
-	list(APPEND BLAS_FUNCTION_LIST copyscale)
+	list(APPEND BLAS_FUNCTION_LIST copyscale copyscale2)
 endif()
 
 # internal_register.h
@@ -89,10 +89,10 @@ list(APPEND SOURCES_Z
 
 if (XKBLAS_BUILD_COPYSCALE)
 	add_compile_options("-DXKBLAS_BUILD_COPYSCALE=1")
-	list(APPEND SOURCES_S scopyscale.c stask_copyscale.c scopyscale.cu)
-	list(APPEND SOURCES_D dcopyscale.c dtask_copyscale.c dcopyscale.cu)
-	list(APPEND SOURCES_C ccopyscale.c ctask_copyscale.c ccopyscale.cu)
-	list(APPEND SOURCES_Z zcopyscale.c ztask_copyscale.c zcopyscale.cu)
+	list(APPEND SOURCES_S scopyscale.c stask_copyscale.c stask_copyscale2.c scopyscale.cu)
+	list(APPEND SOURCES_D dcopyscale.c dtask_copyscale.c dtask_copyscale2.c dcopyscale.cu)
+	list(APPEND SOURCES_C ccopyscale.c ctask_copyscale.c ctask_copyscale2.c ccopyscale.cu)
+	list(APPEND SOURCES_Z zcopyscale.c ztask_copyscale.c ztask_copyscale2.c zcopyscale.cu)
 endif()
 
 list(APPEND GENERATED_SOURCES ${SOURCES_S} ${SOURCES_D} ${SOURCES_C})

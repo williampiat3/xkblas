@@ -74,6 +74,7 @@ typedef double CFloat64_t;
 #if KAAPI_USE_CUDA
 #  include <cublas_v2.h>
 #elif KAAPI_USE_HIP
+#define ROCM_MATHLIBS_API_USE_HIP_COMPLEX 1
 #  include <hipblas/hipblas.h>
 #endif
 #include "kaapi_impl.h"

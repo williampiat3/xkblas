@@ -39,10 +39,6 @@
 #define STRNAME  "zcopyscale"
 #define NAME(x) x##_##zcopyscale
 #define PNAME(x) zcopyscale##_##x
-//#define SIZE_NPARAM 4
-//#define NPARAM 4
-//#define MODE_PARAM {KAAPI_ACCESS_MODE_R,KAAPI_ACCESS_MODE_R,KAAPI_ACCESS_MODE_RW,KAAPI_ACCESS_MODE_W}
-//#define ADDR_PARAM {&arg->IW, &arg->D, &arg->L, &arg->U}
 #define SIZE_NPARAM 3
 #define NPARAM 3
 #define MODE_PARAM {KAAPI_ACCESS_MODE_R,KAAPI_ACCESS_MODE_RW,KAAPI_ACCESS_MODE_W}
@@ -68,6 +64,8 @@
 	size_t m;
 	size_t n;
 	bool should_copy;
+	bool has_prev;
+	int* IW_loc;
 //	kaapi_access_t IW;
 	kaapi_access_t D;
 	size_t ldd;
@@ -91,7 +89,8 @@
 static kaapi_format_id_t NAME(task_fmtid) = 0;
 
 void INSERT_TASK_zcopyscale(
-	size_t m, size_t n, bool should_copy,
+	size_t m, size_t n, bool should_copy, bool has_prev,
+	int* IW_loc,
 //	xkblas_matrix_descr_t *IWh, size_t IWm, size_t IWn,
 	xkblas_matrix_descr_t *Dh, size_t Dm, size_t Dn, size_t ldd,
 	xkblas_matrix_descr_t *Lh, size_t Lm, size_t Ln, size_t ldl,
@@ -106,9 +105,16 @@ void INSERT_TASK_zcopyscale(
 	NAME(Arg)* taskarg = kaapi_task_getargst((kaapi_task_withperfcnt_t*)task,NAME(Arg));
 
 		// Init args
+#if 0
+	printf("1x1 access:\n");
+	printf("D1 %p %d %d - %p\n", Dh, Dm, Dn   , xkblas_get_handle(Dh, Dm, Dn));
+	printf("L1 %p %d %d - %p\n", Lh, Lm, Ln   , xkblas_get_handle(Lh, Lm, Ln));
+	printf("U1 %p %d %d - %p\n", Uh, Um, Un   , xkblas_get_handle(Uh, Um, Un));
+#endif
 	taskarg->m = m;
 	taskarg->n = n;
 	taskarg->should_copy = should_copy;
+	taskarg->has_prev = has_prev;
 	kaapi_update_dependencies( thread, &taskarg->D, task,
 		KAAPI_ACCESS_MODE_R, xkblas_get_handle(Dh, Dm, Dn) );	
 	//printf("Dh %p, Dm %d/%d, Dn %d/%d %p - %p\n", Dh, Dm, Dh->mt, Dn, Dh->nt, &taskarg->D, xkblas_get_handle(Dh, Dm, Dn) );
@@ -124,6 +130,8 @@ void INSERT_TASK_zcopyscale(
 	//printf("Uh %p, Um %d/%d, Un %d/%d %p - %p\n", Uh, Um, Uh->mt, Un, Uh->nt, &taskarg->U, xkblas_get_handle(Uh, Um, Un));
 
 	taskarg->ldu = ldu;
+
+	taskarg->IW_loc = IW_loc;
 
 #if KAAPI_DEBUG
 	taskarg->D_host_ptr = taskarg->D.data;
@@ -169,7 +177,7 @@ static void NAME(task_body_cpu)( kaapi_task_t* task, kaapi_thread_t* thread )
 
 #if KAAPI_USE_CUDA||KAAPI_USE_HIP
 extern void cuda_zcopyscale( 
-	cudaStream_t cuda_stream, size_t m, size_t n, bool should_copy,
+	cudaStream_t cuda_stream, size_t m, size_t n, bool should_copy, bool has_prev,
         int* IW,
 	const cuDoubleComplex* D, size_t ldd,
 	cuDoubleComplex* L, size_t ldl,
@@ -187,8 +195,8 @@ static void NAME(task_body_gpu)( kaapi_task_t* task, kaapi_thread_t* thread, voi
 	
 	cudaStream_t cuda_stream;
         cublasGetStream( (cublasHandle_t) handle, &cuda_stream ); // TODO check error
-	cuda_zcopyscale( cuda_stream, arg->m, arg->n, arg->should_copy, 
-			NULL, //(int*) arg->IW.data, 
+	cuda_zcopyscale( cuda_stream, arg->m, arg->n, arg->should_copy, arg->has_prev,
+			arg->IW_loc,
 			(const cuDoubleComplex*) arg->D.data, arg->ldd, 
 			(cuDoubleComplex*) arg->L.data, arg->ldl, 
 			(cuDoubleComplex*) arg->U.data, arg->ldu );

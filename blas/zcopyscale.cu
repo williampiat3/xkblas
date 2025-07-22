@@ -23,7 +23,316 @@
 
 // Define fuctions as extern C so they can be linked with a C linker
 extern "C" {
-void cuda_zcopyscale( cudaStream_t, size_t, size_t, bool, int*, const cuDoubleComplex*, size_t, cuDoubleComplex*, size_t, cuDoubleComplex*, size_t );
+void cuda_zcopyscale ( cudaStream_t, size_t, size_t, bool, bool, int*,
+								const cuDoubleComplex*, size_t, cuDoubleComplex*, size_t, cuDoubleComplex*, size_t );
+void cuda_zcopyscale2( cudaStream_t, size_t, size_t, bool, bool, int*,
+								const cuDoubleComplex*, size_t, const cuDoubleComplex*, size_t, const cuDoubleComplex*, size_t,
+								cuDoubleComplex*, size_t, cuDoubleComplex*, size_t, cuDoubleComplex*, size_t, cuDoubleComplex*, size_t );
+}
+
+__global__ void kernel_zcopyscale_2x2(
+		int m, int n, bool should_copy, int* IW, bool has_prev,
+		const cuDoubleComplex* D, size_t ldd,
+		      cuDoubleComplex* L, size_t ldl,
+		      cuDoubleComplex* U, size_t ldu )
+{ // Expect squared blocks for the transpose
+	extern __shared__ cuDoubleComplex shm_ptr[];
+	cuDoubleComplex* shm_L = shm_ptr;
+	cooperative_groups::thread_block block_group = cooperative_groups::this_thread_block();
+
+	int fr = blockDim.y * blockIdx.y;
+  int lr = min( blockDim.y * (blockIdx.y+1), m ) - 1;
+	int fc = blockDim.x * blockIdx.x;
+  int lc = min( blockDim.x * (blockIdx.x+1), n ) - 1;
+	if( IW[lc] <= 0 )
+	{ // We have to handle the next col because of 2x2
+		lc++;
+	}
+	if( (blockIdx.x == 0 && has_prev) || (blockIdx.x > 0 && IW[fc-1] <= 0) )
+	{ // First column is handled by previous block
+		fc++;
+	}
+
+	int idxx = threadIdx.x + blockIdx.x * blockDim.x;
+	int idxy = threadIdx.y + blockIdx.y * blockDim.y;
+
+	int row_count = lr - fr + 1;
+	int col_count = lc - fc + 1;
+
+	if( col_count == 1 )
+	{ // We can't handle with 2x2 pivots
+		if( threadIdx.x == 0 && threadIdx.y < row_count )
+		{
+			cuDoubleComplex Lvalue = L[fc+fr*ldl + threadIdx.y*ldl];
+			U[fc*ldu+fr + threadIdx.y ] = Lvalue;
+
+			cuDoubleComplex A11 = D[ fc + (fc)*ldd ];
+			cuDoubleComplex res;
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+			res = Lvalue/A11;
+#else
+			res.x = (Lvalue.x*A11.x + Lvalue.y*A11.y) / (A11.x*A11.x+A11.y*A11.y);
+			res.y = (Lvalue.y*A11.x - Lvalue.x*A11.y) / (A11.x*A11.x+A11.y*A11.y);
+#endif
+			L[fc+fr*ldl + threadIdx.y*ldl] = res;
+
+		}
+	}
+	else
+	{
+
+	// Load in shared
+	if( threadIdx.y < row_count )
+	{
+
+		for( int col_id = threadIdx.x; col_id < col_count; col_id += blockDim.x )
+		{
+			shm_L[col_id+threadIdx.y*(blockDim.x+1)] = L[fc+fr*ldl + col_id+threadIdx.y*ldl];
+		}
+	}
+	block_group.sync(); // Wait L loaded in shared
+
+	// Store U
+	if( threadIdx.x < row_count )
+	{
+		for( int col_id = threadIdx.y; col_id < col_count; col_id += blockDim.y )
+		{
+			U[fc*ldu+fr + col_id*ldu+threadIdx.x ] = shm_L[col_id+threadIdx.x*(blockDim.x+1)];
+		}
+	}
+	block_group.sync(); // Wait L loaded in shared
+
+	// Update shared (compute)
+	if( threadIdx.y < row_count )
+	{
+		for( int col_id = threadIdx.x; col_id < col_count; col_id += blockDim.x )
+		{
+			cuDoubleComplex A11; // Diag value on the updated column
+			cuDoubleComplex A22; // Diag value on the other column of the 2x2
+		        cuDoubleComplex	A12; // Non-diag value of the 2x2
+			A11 = D[ fc+col_id + (fc+col_id)*ldd ];
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+			A12 = 0;
+#else
+			A12.x = 0.; A12.y = 0.;
+#endif
+			int shift = 0; // Invalid comment // Default, assume we are at the beginning of 2x2 bloc
+			if( IW[ col_id + fc ] <= 0 )
+			{ // Start of 2x2 block
+				A12 = D[ fc+col_id+1 + (fc+col_id)*ldd ];
+				shift=+1;
+			}
+			else if( (col_id+fc>0 && IW[ col_id + fc - 1] <= 0) )
+			{ // End of 2x2 block
+				A12 = D[ fc+col_id + (fc+col_id-1)*ldd ];
+				shift=-1;
+			}
+			A22 = D[fc+col_id+shift + (fc+col_id+shift)*ldd ];
+
+			cuDoubleComplex detpiv;
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+			detpiv = A11*A22-A12*A12;
+#else
+			detpiv.x = A11.x*A22.x - A11.y*A22.y + A12.x*A12.x - A12.y*A12.y;
+			detpiv.y = A11.x*A22.y + A11.y*A22.x + 2*A12.x*A12.y;
+#endif
+			// Update A11 A12
+			cuDoubleComplex A11p, A12p;
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+			A11p = +A22/detpiv;
+			A12p = -A12/detpiv;
+#else
+			A11p.x =   (A22.x*detpiv.x + A22.y*detpiv.y) / (detpiv.x*detpiv.x+detpiv.y*detpiv.y);
+			A11p.y =   (A22.y*detpiv.x - A22.x*detpiv.y) / (detpiv.x*detpiv.x+detpiv.y*detpiv.y);
+			A12p.x = - (A12.x*detpiv.x + A12.y*detpiv.y) / (detpiv.x*detpiv.x+detpiv.y*detpiv.y);
+			A12p.y =   (A12.y*detpiv.x - A12.x*detpiv.y) / (detpiv.x*detpiv.x+detpiv.y*detpiv.y);
+#endif
+
+			cuDoubleComplex res;
+			cuDoubleComplex L1 = shm_L[ col_id + threadIdx.y*(blockDim.x+1) ];
+			cuDoubleComplex L2 = shm_L[ col_id+shift + threadIdx.y*(blockDim.x+1) ];
+
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+			res = A11p * L1 + A12p * L2;
+#else
+			res.x = A11p.x * L1.x - A11p.y * L1.y + A12p.x * L2.x - A12p.y * L2.y;
+			res.y = A11p.x * L1.y + A11p.x * L1.x + A12p.x * L2.y + A12p.y * L2.x;
+#endif
+			L[fc+fr*ldl + col_id+threadIdx.y*ldl] = res; //shm_L[col_id+threadIdx.y*(blockDim.x+1)];
+		}
+	}
+	}
+}
+
+__global__ void kernel_zcopyscale_2x2_2(
+		int m, int n, bool should_copy, int* IW, bool has_prev,
+		const cuDoubleComplex* D, size_t ldd,
+		const cuDoubleComplex* D2, size_t ldd2,
+		const cuDoubleComplex* D3, size_t ldd3,
+		      cuDoubleComplex* L, size_t ldl,
+		      cuDoubleComplex* L2t, size_t ldl2,
+		      cuDoubleComplex* U, size_t ldu,
+		      cuDoubleComplex* U2, size_t ldu2 )
+{ // Expect squared blocks for the transpose
+	extern __shared__ cuDoubleComplex shm_ptr[];
+	cuDoubleComplex* shm_L = shm_ptr;
+	cooperative_groups::thread_block block_group = cooperative_groups::this_thread_block();
+
+	int fr = blockDim.y * blockIdx.y;
+	int lr = min( blockDim.y * (blockIdx.y+1), m ) - 1;
+	int fc = blockDim.x * blockIdx.x;
+	int lc = min( blockDim.x * (blockIdx.x+1), n ) - 1;
+	if( IW[lc] <= 0 )
+	{ // We have to handle the next col because of 2x2
+		lc++;
+	}
+	if( (blockIdx.x == 0 && has_prev) || (blockIdx.x > 0 && IW[fc-1] <= 0) )
+	{ // First column is handled by previous block
+		fc++;
+	}
+
+	int idxx = threadIdx.x + blockIdx.x * blockDim.x;
+	int idxy = threadIdx.y + blockIdx.y * blockDim.y;
+
+	int row_count = lr - fr + 1;
+	int col_count = lc - fc + 1;
+
+	if( col_count == 1 ) // This should not happen has we process a 2x2 pivot crossing last col
+	{ // We can't handle with 2x2 pivots
+	}
+	else
+	{
+		// Load in shared
+		if( threadIdx.y < row_count )
+		{
+
+			for( int col_id = threadIdx.x; col_id < col_count; col_id += blockDim.x )
+			{
+				if( fc + col_id == n )
+				{ // Data from next tile we only take the first column
+					shm_L[col_id+threadIdx.y*(blockDim.x+1)] = L2t[ fr*ldl2 + threadIdx.y*ldl2 /* just deal with row */];
+				}
+				else
+				{
+					shm_L[col_id+threadIdx.y*(blockDim.x+1)] = L[fc+fr*ldl + col_id+threadIdx.y*ldl];
+				}
+			}
+		}
+		block_group.sync(); // Wait L loaded in shared
+
+		// Store U
+		if( threadIdx.x < row_count )
+		{
+			for( int col_id = threadIdx.y; col_id < col_count; col_id += blockDim.y )
+			{
+				if( fc + col_id == n )
+				{ // TODO double check this
+					U2[ fr + threadIdx.x /* just deal with row */  ] = shm_L[col_id+threadIdx.x*(blockDim.x+1)];
+				}
+				else
+				{
+					U[fc*ldu+fr + col_id*ldu+threadIdx.x ] = shm_L[col_id+threadIdx.x*(blockDim.x+1)];
+				}
+			}
+		}
+		block_group.sync(); // Wait L loaded in shared
+
+		// Update shared (compute)
+		if( threadIdx.y < row_count )
+		{
+			for( int col_id = threadIdx.x; col_id < col_count; col_id += blockDim.x )
+			{
+				cuDoubleComplex A11; // Diag value on the updated column
+				cuDoubleComplex A22; // Diag value on the other column of the 2x2
+				cuDoubleComplex	A12; // Non-diag value of the 2x2
+
+				if( col_id + fc == n )
+				{ // We deal with the column in next tile
+					A11 = D3[0];
+				}
+				else
+				{
+					A11 = D[ fc+col_id + (fc+col_id)*ldd ];
+				}
+
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+				A12 = 0;
+#else
+				A12.x = 0.; A12.y = 0.;
+#endif
+				int shift = 0; // Invalid comment // Default, assume we are at the beginning of 2x2 bloc
+				if( IW[ col_id + fc ] <= 0 )
+				{ // Start of 2x2 block
+					if( col_id + fc >= n-1 )
+					{ // We deal with pivot on the edge
+						A12 = D2[ (fc+col_id)*ldd2 /* this target row */ ];
+					}
+					else
+					{
+					A12 = D[ fc+col_id+1 + (fc+col_id)*ldd ];
+					}
+					shift=+1;
+				}
+				else if( (col_id+fc>0 && IW[ col_id + fc - 1] <= 0) )
+				{ // End of 2x2 block
+					if( col_id + fc == n )
+					{ // We deal with the column of next block
+						A12 = D2[ (fc+col_id-1)*ldd2 /* this target row */ ];
+					}
+					else
+					{
+						A12 = D[ fc+col_id + (fc+col_id-1)*ldd ];
+					}
+					shift=-1;
+				}
+				if( col_id + fc == n-1 )
+				{ // We deal with the column just before next tile
+					A22 = D3[0];
+				}
+				else
+				{
+					A22 = D[fc+col_id+shift + (fc+col_id+shift)*ldd ];
+				}
+				cuDoubleComplex detpiv;
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+				detpiv = A11*A22-A12*A12;
+#else
+				detpiv.x = A11.x*A22.x - A11.y*A22.y + A12.x*A12.x - A12.y*A12.y;
+				detpiv.y = A11.x*A22.y + A11.y*A22.x + 2*A12.x*A12.y;
+#endif
+				// Update A11 A12
+				cuDoubleComplex A11p, A12p;
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+				A11p = +A22/detpiv;
+				A12p = -A12/detpiv;
+#else
+				A11p.x =   (A22.x*detpiv.x + A22.y*detpiv.y) / (detpiv.x*detpiv.x+detpiv.y*detpiv.y);
+				A11p.y =   (A22.y*detpiv.x - A22.x*detpiv.y) / (detpiv.x*detpiv.x+detpiv.y*detpiv.y);
+				A12p.x = - (A12.x*detpiv.x + A12.y*detpiv.y) / (detpiv.x*detpiv.x+detpiv.y*detpiv.y);
+				A12p.y =   (A12.y*detpiv.x - A12.x*detpiv.y) / (detpiv.x*detpiv.x+detpiv.y*detpiv.y);
+#endif
+
+				cuDoubleComplex res;
+				cuDoubleComplex L1 = shm_L[ col_id + threadIdx.y*(blockDim.x+1) ];
+				cuDoubleComplex L2 = shm_L[ col_id+shift + threadIdx.y*(blockDim.x+1) ];
+
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+				res = A11p * L1 + A12p * L2;
+#else
+				res.x = A11p.x * L1.x - A11p.y * L1.y + A12p.x * L2.x - A12p.y * L2.y;
+				res.y = A11p.x * L1.y + A11p.x * L1.x + A12p.x * L2.y + A12p.y * L2.x;
+#endif
+				if( col_id + fc == n )
+				{ // We deal with the column in next tile
+					L2t[fr*ldl + threadIdx.y*ldl /* just deal with row */  ] = res;
+				}
+				else
+				{
+					L[fc+fr*ldl + col_id+threadIdx.y*ldl] = res; //shm_L[col_id+threadIdx.y*(blockDim.x+1)];
+				}
+			}
+		}
+	}
 }
 
 __global__ void kernel_zcopyscale_1x1( 
@@ -95,12 +404,126 @@ __global__ void kernel_zcopyscale_1x1(
 
 
 void cuda_zcopyscale( 
-	cudaStream_t cuda_stream, size_t m, size_t n, bool should_copy,
-        int* IW,
+	cudaStream_t cuda_stream, size_t m, size_t n, bool should_copy, bool has_prev,
+  int* IW,
 	const cuDoubleComplex* D, size_t ldd,
 	cuDoubleComplex* L, size_t ldl,
 	cuDoubleComplex* U, size_t ldu )
 {
+#if 0
+#if (PRECISION_d == 1)
+	double* Dc = (double*) malloc( n * ldd * sizeof(double) );
+	double* Uc = (double*) malloc( n * ldu * sizeof(double) );
+	double* Lc = (double*) malloc( m * ldl * sizeof(double) );
+	double* Li = (double*) malloc( m * ldl * sizeof(double) );
+	memset( Uc, 0, n * ldu * sizeof(double) );
+	memcpy( Lc, L, m * ldl * sizeof(double) );
+	memcpy( Li, L, m * ldl * sizeof(double) );
+	memcpy( Dc, D, n * ldd * sizeof(double) );
+
+	// This code is valid:
+	for( int i = 0; i < n; i++ )
+	{
+		bool PIVOT_2X2 = false;
+		if( IW[i] <= 0 )
+			PIVOT_2X2 = true;
+		else
+			if( i > 0 )
+				if( IW[i-1] <= 0 )
+					continue;
+		
+		size_t DPOS = (i)*(ldd) + (i);
+		if( !PIVOT_2X2 )
+		{
+			double A11 = 1/D[DPOS];
+			if( should_copy )
+			{
+				for( int J = 0; J < m; J++ )
+				{
+					U[i*(ldu)+(J)] = L[i+J*(ldl)];
+				}
+			}
+			for( int J = 0; J < m; J++ )
+			{
+				L[i+J*(ldl)] *= A11;
+			}
+		}
+		else
+		{
+			size_t POSPV1 = DPOS;
+			size_t POSPV2 = DPOS + (ldd) + 1;
+			size_t OFFDAG = POSPV1 + 1;
+			double A11 = D[POSPV1];
+			double A22 = D[POSPV2];
+			double A12 = D[OFFDAG];
+			double DETPIV = A11*A22 - A12*A12;
+
+			double A11p = A22/DETPIV;
+			double A22p = A11/DETPIV;
+			double A12p = -A12/DETPIV;
+
+			for( int J = 0; J < m; J++ )
+			{
+				double MULT1 = A11p*L[J*(ldl) + i] 
+					     + A12p*L[J*(ldl) + i + 1];	
+				double MULT2 = A12p*L[J*(ldl) + i] 
+					     + A22p*L[J*(ldl) + i + 1];	
+			
+				if( should_copy )
+				{
+					U[i*(ldu)+J] = L[J*(ldl)+i];
+					U[(i+1)*(ldu)+J] = L[J*(ldl)+i+1];
+				}
+				
+				L[J*(ldl)+i] = MULT1;
+				L[J*(ldl)+i+1] = MULT2;	
+			}
+		}
+	}
+
+	dim3 T = { (unsigned int) n, (unsigned int) m, 1 }; // How many threads we need
+	dim3 B = { 4, 4, 1 }; // Bloc shape
+	dim3 G = { (T.x + B.x - 1)/B.x,  (T.y + B.y - 1)/B.y, (T.z + B.z - 1)/B.z }; // Grid
+	int element_in_shared= B.x*(B.y+1);
+	size_t shared_size = sizeof(cuDoubleComplex) * element_in_shared;	// ~16kB, all cuda GPU have 48kB available
+	
+	printf("Launch with param G(%d,%d,%d) B(%d,%d,%d), shared %ld B\n", G.x, G.y, G.z, B.x, B.y, B.z, shared_size);
+	//kernel_zcopyscale_2x2<<<G,B,shared_size,cuda_stream>>>( m, n, should_copy, IW, false, Dc, ldd, Lc, ldl, Uc, ldu );	
+	kernel_zcopyscale_2x2<<<G,B,shared_size,cuda_stream>>>( m, n, should_copy, IW, false, Dc, ldd, Lc, ldl, Uc, ldu );	
+	cudaError_t err;
+	err = cudaGetLastError();
+	printf("Status after copyscale launch: %d %s\n", err, cudaGetErrorName(err));
+	err = cudaDeviceSynchronize();
+	printf("Status after copyscale sync: %d %s\n", err, cudaGetErrorName(err));
+
+	// Check validity
+	// U
+	for( int i = 0; i < n; i++ )
+	{
+		for( int j = 0; j < m; j++ )
+		{
+			double delta = U[ i * ldu + j ] - Uc[ i * ldu + j ];
+			if( delta * delta > 0.0000001 || delta != 0 && Uc[i*ldu+j]==0.)
+			{
+				printf("Invalid values on U[%d][%d] %E vs %E delta %E\n", i, j, U[i*ldu+j], Uc[i*ldu+j], delta);
+				printf("L[%d][%d] is %E -> %E vs %E\n", j, i, Li[j*ldl+i], L[j*ldl+i], Lc[j*ldl+i]);
+				abort();
+			}
+			else
+			{
+				//printf("Valid values on U[%d][%d] %E vs %E delta %E\n", i, j, U[i*ldu+j], Uc[i*ldu+j], delta);
+			}
+		}
+	}
+
+	free( Li );
+	free( Lc );
+	free( Uc );
+	free( Dc );
+	// L
+
+#endif
+#else
 	/* First setup:
 	 *	- Bloc of size 32x32 (1024 threads)
 	 *	- Each block work on a 32x32 submatrice of L
@@ -108,6 +531,16 @@ void cuda_zcopyscale(
 	 *	- Compute D-1 in shared
 	 *	- ...
 	 */
+#if 0 // 1x1
+	for( int i = 0; i < n; i++ )
+	{
+		//printf("%d ", IW[i]);
+	  if( IW[i] <= 0 )
+		{
+			printf("IW[%d] = 0 --- abort\n", i);
+			abort();
+		}
+	}
 
 	dim3 T = { (unsigned int) n, (unsigned int) m, 1 }; // How many threads we need
 	dim3 B = { 32, 32, 1 }; // Bloc shape
@@ -119,200 +552,291 @@ void cuda_zcopyscale(
 	//printf("Start copyscale %d %d \n", m, n);
 	kernel_zcopyscale_1x1<<<G,B,shared_size,cuda_stream>>>( m, n, should_copy, D, ldd, L, ldl, U, ldu );
 	//printf("End copyscale\n");
-
-}
-
-__global__ void kernel_zniv12( cuDoubleComplex* A, cuDoubleComplex* A_SON, int* IW,
-							int nrows, int ncols, int nass1, int nelim, int nfront, int cb_compressed )
-{
-	// Should be called with 32x32 blocks
-	int x = blockIdx.x * blockDim.x + threadIdx.x;
-	int y = blockIdx.y * blockDim.y + threadIdx.y;
-	cooperative_groups::thread_block block_group = cooperative_groups::this_thread_block();
-	__shared__ int SI[32];
-	__shared__ int SJ[32];
-	
-	uint64_t i = y;
-	uint64_t j = x;
-
-	if( threadIdx.y == 0 && blockIdx.y * blockDim.y + threadIdx.y < nrows )
-		SI[threadIdx.x] = IW[blockIdx.y * blockDim.y + threadIdx.x] - 1;
-	else if( threadIdx.y == 1 && x < nrows )
-		SJ[threadIdx.x] = IW[x] - 1;
-	block_group.sync();
-
-	if( i >= nrows || j > i )
-		return;
-
-	uint64_t id_son;
-	
-	if( cb_compressed != 0 )
-		id_son = (i*(i+1))/2 + j;
-	else
-		id_son = (i * ncols) + j;
-
-	//uint64_t apos = ((uint64_t) (IW[i]-1)) * nfront + (IW[j]-1); // Load x2 int
-	uint64_t apos = ((uint64_t) SI[threadIdx.y]) * nfront + SJ[threadIdx.x];
-
-#if (PRECISION_s == 1) || (PRECISION_d == 1)
-	A[apos] += A_SON[id_son]; // Load x2 + Store x1 type
 #else
-	A[apos].x += A_SON[id_son].x;
-	A[apos].y += A_SON[id_son].y;
-#endif
-}
-
-__global__ void kernel_zniv12_c( cuDoubleComplex* A, cuDoubleComplex* A_SON, int* IW,
-	int nrows, int ncols, int nass1, int nelim, int nfront, int cb_compressed, int* start, int* stop )
-{
-	// Block of size 1024x1x1 grid of size nfront/1024x1024x1
-	cooperative_groups::thread_block block_group = cooperative_groups::this_thread_block();
-	__shared__ cuDoubleComplex SA[1024];
-	int min_id = start[blockIdx.x];		// Load should be ~ok but still multiples times
-	
-	uint64_t x = blockDim.x * blockIdx.x + threadIdx.x;
-	uint64_t y = blockIdx.y; // => i
-
-	if( min_id == -1 )
-		return; // This block have nothing to process
-
-	// Debug steps:
-	// - I assume this load can lead to performance issues
-	// 3 - May be double checked with nsys-compute
-	// 1 - Preload IW on the GPU to reduce the overhead
-	// 2 - Make blocs work on multiple rows
-	// => IW[y] is loaded nfront/blockDim.x times => approx: nrows * nfront/blockDim.x loads of the distant cache page...
-	uint64_t ay = IW[y] - 1; // Load is ineficient -> one block load one value (probably distant)
-
-	// Load
-	if(x < nfront)
+	//printf("cp1 has_prev %d\n", has_prev);
+	if( IW[n-1] <= 0 )
 	{
-		SA[threadIdx.x] = A[ x + ay * nfront ];
+		printf("IW[%ld] = 0 --- abort (last of block)\n", n-1);
+		abort();
 	}
-	block_group.sync();
 
-	// Process
-	int max_id = stop[blockIdx.x];
-	if( threadIdx.x < max_id - min_id + 1 )
-	{ 
-		int j = min_id + threadIdx.x;
-		if( j <= y )
-		{
-			int apos = (IW[ j ]-1) - blockDim.x * blockIdx.x;  // This load should be ok
-			int id_son; 
-			if( cb_compressed != 0 )		// Write different kernels for compressed and uncompressed
-				id_son = (y*(y+1))/2 + j;
-			else
-				id_son = (y * ncols) + j;
-#if (PRECISION_s == 1) || (PRECISION_d == 1)
-			SA[apos] += A_SON[ id_son ]; // This load should be ok
-#else
-			SA[apos].x += A_SON[ id_son ].x; // More tricky but should not be so bad
-			SA[apos].y += A_SON[ id_son ].y;
+
+	int minGridSize = 0;
+	int blockSize = 0;
+	cudaOccupancyMaxPotentialBlockSize(
+		&minGridSize,
+		&blockSize,
+		kernel_zcopyscale_2x2,
+		0, 0 );
+
+
+	unsigned int bs = floor(sqrt(blockSize)); 
+	bs |= bs >> 1;
+	bs |= bs >> 2;
+	bs |= bs >> 4;
+	bs |= bs >> 8;
+	bs |= bs >> 16;
+	bs &= ~(bs >> 1);
+	
+	//printf("GS %d, BS %d bs %d\n", minGridSize, blockSize, bs);
+
+	dim3 T = { (unsigned int) n, (unsigned int) m, 1 }; // How many threads we need
+	dim3 B = { bs, bs, 1 }; // Bloc shape
+	dim3 G = { (T.x + B.x - 1)/B.x,  (T.y + B.y - 1)/B.y, (T.z + B.z - 1)/B.z }; // Grid
+	int element_in_shared= B.x*(B.y+1);
+	size_t shared_size = sizeof(cuDoubleComplex) * element_in_shared;	// ~16kB, all cuda GPU have 48kB available
+	kernel_zcopyscale_2x2<<<G,B,shared_size,cuda_stream>>>( m, n, should_copy, IW, has_prev, D, ldd, L, ldl, U, ldu );	
+		
+	cudaError_t err;
+	err = cudaGetLastError();
+	if( err != cudaSuccess )
+	{
+		printf("Status after copyscale launch: %d %s\n", err, cudaGetErrorName(err));
+		abort();
+	}
+
+	//err = cudaDeviceSynchronize();
+	//printf("Status after copyscale sync: %d %s\n", err, cudaGetErrorName(err));
 #endif
+#endif
+}
+
+void cuda_zcopyscale2( 
+	cudaStream_t cuda_stream, size_t m, size_t n, bool should_copy, bool has_prev,
+  int* IW,
+	const cuDoubleComplex* D , size_t ldd ,
+	const cuDoubleComplex* D2, size_t ldd2,
+	const cuDoubleComplex* D3, size_t ldd3,
+	cuDoubleComplex* L , size_t ldl ,
+	cuDoubleComplex* L2, size_t ldl2,
+	cuDoubleComplex* U , size_t ldu ,
+	cuDoubleComplex* U2, size_t ldu2 )
+{
+#if 0
+#if (PRECISION_d == 1)
+	n = n+1;
+	/*
+	const double* Dc = D;
+	double* Uc = U;
+	double* Lc = L;
+	*/
+
+	double* Dc = (double*) malloc( (n+1) * ldd * sizeof(double) );
+	double* Uc = (double*) malloc( (n+1) * ldu * sizeof(double) );
+	double* Lc = (double*) malloc( m * ldl * sizeof(double) );
+	double* Li = (double*) malloc( m * ldl * sizeof(double) );
+	memset( Uc, 0, (n+1) * ldu * sizeof(double) );
+	memcpy( Lc, L, m * ldl * sizeof(double) );
+	memcpy( Li, L, m * ldl * sizeof(double) );
+	memcpy( Dc, D, (n+1) * ldd * sizeof(double) );
+
+	// This code is valid:
+	for( int i = 0; i < n; i++ )
+	{
+		bool PIVOT_2X2 = false;
+		if( IW[i] <= 0 )
+			PIVOT_2X2 = true;
+		else
+			if( i > 0 )
+				if( IW[i-1] <= 0 )
+					continue;
+		
+		size_t DPOS = (i)*(ldd) + (i);
+		if( !PIVOT_2X2 )
+		{
+			double A11 = 1/Dc[DPOS];
+			if( should_copy )
+			{
+				for( int J = 0; J < m; J++ )
+				{
+					Uc[i*(ldu)+(J)] = Lc[i+J*(ldl)];
+				}
+			}
+			for( int J = 0; J < m; J++ )
+			{
+				Lc[i+J*(ldl)] *= A11;
+			}
+		}
+		else
+		{
+			size_t POSPV1 = DPOS;
+			size_t POSPV2 = DPOS + (ldd) + 1;
+			size_t OFFDAG = POSPV1 + 1;
+			double A11 = Dc[POSPV1];
+			double A22 = Dc[POSPV2];
+			double A12 = Dc[OFFDAG];
+			double DETPIV = A11*A22 - A12*A12;
+
+			double A11p = A22/DETPIV;
+			double A22p = A11/DETPIV;
+			double A12p = -A12/DETPIV;
+
+			for( int J = 0; J < m; J++ )
+			{
+				double MULT1 = A11p*Lc[J*(ldl) + i] 
+					     + A12p*Lc[J*(ldl) + i + 1];	
+				double MULT2 = A12p*Lc[J*(ldl) + i] 
+					     + A22p*Lc[J*(ldl) + i + 1];	
+			
+				if( should_copy )
+				{
+					Uc[i*(ldu)+J] = Lc[J*(ldl)+i];
+					Uc[(i+1)*(ldu)+J] = Lc[J*(ldl)+i+1];
+				}
+				
+				Lc[J*(ldl)+i] = MULT1;
+				Lc[J*(ldl)+i+1] = MULT2;	
+			}
 		}
 	}
 
-	// Store
-	block_group.sync();
-	if(x < nfront)
+	n = n-1;
+
+	int minGridSize = 0;
+	int blockSize = 0;
+	cudaOccupancyMaxPotentialBlockSize(
+		&minGridSize,
+		&blockSize,
+		kernel_zcopyscale_2x2_2,
+		0, 0 );
+	
+	unsigned int bs = floor(sqrt(blockSize)); 
+	bs |= bs >> 1;
+	bs |= bs >> 2;
+	bs |= bs >> 4;
+	bs |= bs >> 8;
+	bs |= bs >> 16;
+	bs &= ~(bs >> 1);
+
+
+	for( int i = 0; i < n+1; i++ )
 	{
-		A[ x + ay * nfront ] = SA[threadIdx.x]; // This load should be ok
+		for( int j = 0; j < m; j++ )
+		{
+				U[ i * ldu + j ] = 0;
+		}
 	}
+	
+	//printf("GS %d, BS %d bs %d\n", minGridSize, blockSize, bs);
+	dim3 T = { (unsigned int) n, (unsigned int) m, 1 }; // How many threads we need
+	dim3 B = { bs, bs, 1 }; // Bloc shape
+	dim3 G = { (T.x + B.x - 1)/B.x,  (T.y + B.y - 1)/B.y, (T.z + B.z - 1)/B.z }; // Grid
+	int element_in_shared= B.x*(B.y+1);
+	size_t shared_size = sizeof(cuDoubleComplex) * element_in_shared;	// ~16kB, all cuda GPU have 48kB available
+	kernel_zcopyscale_2x2_2<<<G,B,shared_size,cuda_stream>>>( m, n, should_copy, IW, has_prev, D, ldd, D2, ldd2, D3, ldd3, L, ldl, L2, ldl2, U, ldu, U2, ldu2 );	
+	
+
+	cudaError_t err;
+	err = cudaGetLastError();
+	if( err != cudaSuccess )
+	{
+		printf("Status after copyscale launch: %d %s\n", err, cudaGetErrorName(err));
+		abort();
+	}
+	err = cudaDeviceSynchronize();
+	//printf("status after copyscale sync: %d %s\n", err, cudageterrorname(err));
+
+	// Check validity
+	// U
+	bool error = false;
+	for( int i = 0; i < n+1; i++ )
+	{
+		for( int j = 0; j < m; j++ )
+		{
+			double delta = U[ i * ldu + j ] - Uc[ i * ldu + j ];
+			double deltaL = L[ j*ldl + i ] - Lc[ j*ldl + i ];
+			if( delta * delta > 0.000000001 || delta != 0 && Uc[i*ldu+j]==0.)
+			{
+				printf("Invalid values on U[%d][%d] %E vs %E delta %E\n", i, j, U[i*ldu+j], Uc[i*ldu+j], delta);
+				printf("L[%d][%d] is %E -> %E vs %E\n", j, i, Li[j*ldl+i], L[j*ldl+i], Lc[j*ldl+i]);
+				error = true;
+				//abort();
+			}
+			else if( deltaL * deltaL > 0.0000001 )
+			{
+				printf("Invalid values on L[%d][%d] %E vs %E delta %E\n", j, i, L[j*ldl+i], Lc[j*ldu+i], delta);	
+			}
+			else
+			{
+				//printf("Valid values on U[%d][%d] %E vs %E delta %E\n", i, j, U[i*ldu+j], Uc[i*ldu+j], delta);
+			}
+		}
+	}
+
+	if( error )
+	{
+					printf("ran with G (%d,%d) and B (%d,%d)\n", G.x, G.y, B.x, B.y);
+					abort();
+	}
+
+	free( Li );
+	free( Lc );
+	free( Uc );
+	free( Dc );
+	// L
+
+#endif
+#else
+	int minGridSize = 0;
+	int blockSize = 0;
+	cudaOccupancyMaxPotentialBlockSize(
+		&minGridSize,
+		&blockSize,
+		kernel_zcopyscale_2x2_2,
+		0, 0 );
+	
+	unsigned int bs = floor(sqrt(blockSize)); 
+	bs |= bs >> 1;
+	bs |= bs >> 2;
+	bs |= bs >> 4;
+	bs |= bs >> 8;
+	bs |= bs >> 16;
+	bs &= ~(bs >> 1);
+	
+	/*
+	//printf("GS %d, BS %d bs %d\n", minGridSize, blockSize, bs);
+	printf("IW = [");
+	for( int i = 0; i < n; i++ )
+	{
+		printf("%d ", IW[i]);
+	}
+	printf("]\n");
+	*/
+	// WARNING
+	
+	/*
+#if (PRECISION_d == 1)
+	for( int i = 0; i < n+1; i++ )
+	{
+		for( int j = 0; j < m; j++ )
+		{
+				U[ i * ldu + j ] = NAN;
+		}
+	}
+#endif
+	*/
+  
+
+	dim3 T = { (unsigned int) n, (unsigned int) m, 1 }; // How many threads we need
+	dim3 B = { bs, bs, 1 }; // Bloc shape
+	dim3 G = { (T.x + B.x - 1)/B.x,  (T.y + B.y - 1)/B.y, (T.z + B.z - 1)/B.z }; // Grid
+	int element_in_shared= B.x*(B.y+1);
+	size_t shared_size = sizeof(cuDoubleComplex) * element_in_shared;	// ~16kB, all cuda GPU have 48kB available
+	kernel_zcopyscale_2x2_2<<<G,B,shared_size,cuda_stream>>>( m, n, should_copy, IW, has_prev, D, ldd, D2, ldd2, D3, ldd3, L, ldl, L2, ldl2, U, ldu, U2, ldu2 );	
+		
+	cudaError_t err;
+	err = cudaGetLastError();
+	if( err != cudaSuccess )
+	{
+		printf("Status after copyscale launch: %d %s\n", err, cudaGetErrorName(err));
+		abort();
+	}
+
+	//err = cudaDeviceSynchronize();
+	//printf("status after copyscale sync: %d %s in thread %p\n", err, cudaGetErrorName(err), pthread_self());
+#endif
 }
 
-extern "C" {
-void cuda_zniv12( cudaStream_t cuda_stream, cuDoubleComplex* A, cuDoubleComplex* A_SON, int* IW, int nrows, int ncols, int nass1, int nelim, int nfront, int cb_compressed );
-}
 
 #define CUDACHECK(call) { cudaError_t err = call; if(err!=cudaSuccess){ printf("[XKBLAS] cuda error at %s:%d - %s\n", __FILE__, __LINE__, cudaGetErrorString(err)); exit(1); }}
-
-void cuda_zniv12( cudaStream_t cuda_stream, cuDoubleComplex* A, cuDoubleComplex* A_SON, int* IW, int nrows, int ncols, int nass1, int nelim, int nfront, int cb_compressed )
-{
-	if( nelim != 0 )
-	{
-		printf("[ERROR][XKBLAS] cuda niv12 elim != 0 not implemented\n");
-		exit(1);
-	}
-
-	struct timespec t0, t1;
-	clock_gettime( CLOCK_MONOTONIC, &t0 );
-
-	// Place IW on GPU...
-	int* iw_gpu = (int*) (A + (((uint64_t) nfront) * nfront));
-	for( int i = 0; i < nrows; i++ )
-		iw_gpu[i] = IW[i];
-	IW = iw_gpu;	
-#define niv12_B
-#ifdef niv12_A 
-	dim3 T = { (unsigned int) nrows, (unsigned int) nrows, 1 }; // How many threads we need
-	dim3 B = { 32, 32, 1 }; // Bloc shape
-	dim3 G = { (T.x + B.x - 1)/B.x,  (T.y + B.y - 1)/B.y, (T.z + B.z - 1)/B.z }; // Grid
-	kernel_zniv12<<<G,B,0,cuda_stream>>>( A, A_SON, IW, nrows, ncols, nass1, nelim, nfront, cb_compressed );
-#endif	
-	//printf("nrows %d ncols %d nfront %d\n", nrows, ncols, nfront);
-	/*
-		printf("IW = ");
-			for( int i = 0; i < nrows; i++ )
-				printf( "%d ", IW[i] );
-			printf("\n");
-	*/
-#ifdef niv12_B
-	struct timespec t2;
-	dim3 T = { (unsigned int) nfront, (unsigned int) nrows, 1 }; // How many threads we need
-	dim3 B = { 512, 1, 1 }; // Bloc shape
-	dim3 G = { (T.x + B.x - 1)/B.x,  (T.y + B.y - 1)/B.y, (T.z + B.z - 1)/B.z }; // Grid
-	
-	int* starts = (int*) alloca( G.x * sizeof(int) );
-	int* stops  = (int*) alloca( G.x * sizeof(int) );
-
-	for( int i = 0; i < G.x; i++ )
-	{
-		starts[i] = -1;
-		stops[i] = -1;
-	}
-
-	int last_visited = -1;
-	for( int i = 0; i < nrows; i++ )
-	{
-		int x = (IW[i]-1)/B.x;
-
-		if( starts[x] == -1 )
-			starts[x] = i;
-		stops[x] = i;
-	}
-	clock_gettime( CLOCK_MONOTONIC, &t2 );
-
-	kernel_zniv12_c<<<G,B,0,cuda_stream>>>( A, A_SON, IW, nrows, ncols, nass1, nelim, nfront, cb_compressed, starts, stops );
-#endif
-
-	CUDACHECK( cudaPeekAtLastError() );
-	CUDACHECK( cudaStreamSynchronize(cuda_stream) );
-	clock_gettime( CLOCK_MONOTONIC, &t1 );
-	
-	//if( nrows > 5000 )
-	//{
-		double t = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec)/1e9;
-		double bw = (((uint64_t) nrows)*nrows/2)/t/1e9;
-		double bw_all = (((uint64_t) nfront)*nfront/2)/t/1e9;
-#ifdef niv12_B
-		double t_2 = (t2.tv_sec - t0.tv_sec) + (t2.tv_nsec - t0.tv_nsec)/1e9; 
-		//printf("run [%06d,%d] r in %lf ms, %lf Ge/s %lf Ge/s all - cpu part %lf\n", nrows, nfront, t*1000, bw, bw_all, t_2*1000 );
-#else	
-		//printf("run [%06d,%d] r in %lf ms, %lf Ge/s %lf Ge/s all\n", nrows, nfront, t*1000, bw, bw_all);
-#endif
-		
-		/*
-		//if( nrows==16671 && nfront==23250 )
-		if( nrows==61789 && nfront==61792 )
-		{
-			printf("IW = ");
-			for( int i = 0; i < nrows; i++ )
-				printf( "%d ", IW[i] );
-			printf("\n");
-		}
-		*/
-	//}
-}
-
 
