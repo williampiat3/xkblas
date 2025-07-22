@@ -1941,6 +1941,7 @@ static struct _kaapi_known_arch kaapi_known_devicebyname[] = {
 KAAPI_CLASS_ENTRYPOINT int
 KAAPI_PLUGIN_ENTRYPOINT(get_devices_info)(int* arch, int* has_unified)
 {
+#if defined(KAAPI_UNIFIED)
   int device_count;
   kaapi_hip_CheckError(hipGetDeviceCount(&device_count));
   
@@ -1997,7 +1998,10 @@ KAAPI_PLUGIN_ENTRYPOINT(get_devices_info)(int* arch, int* has_unified)
      the hardware performance capability to 0
   */
   if ((*has_unified & 0x1) ==0) *has_unified = 0;
-
+#else
+	*arch = KAAPI_ARCH_UNKNOWN;
+	*has_unified = 0;
+#endif
   return 0;
 }
 
