@@ -29,86 +29,6 @@
 #include "ztask_internal.h"
 #include <string.h>
 
-// TODO redefine this ...
-/**
- ********************************************************************************
- *
- * @ingroup Complex64_t
- *
- *  zgemmt - Performs one of the matrix-matrix operations
- *
- *    \f[ C = \alpha [op( A )\times op( B )] + \beta C \f],
- *
- *  where op( X ) is one of
- *
- *    op( X ) = X  or op( X ) = X' or op( X ) = conjg( X' )
- *
- *  alpha and beta are scalars, and A, B and C  are matrices, with op( A )
- *  an m by k matrix, op( B ) a k by n matrix and C an m by n matrix.
- *
- *******************************************************************************
- *
- * @param[in] transA
- *          Specifies whether the matrix A is transposed, not transposed or conjugate transposed:
- *          = CblasNoTrans:   A is not transposed;
- *          = CblasTrans:     A is transposed;
- *          = CblasConjTrans: A is conjugate transposed.
- *
- * @param[in] transB
- *          Specifies whether the matrix B is transposed, not transposed or conjugate transposed:
- *          = CblasNoTrans:   B is not transposed;
- *          = CblasTrans:     B is transposed;
- *          = CblasConjTrans: B is conjugate transposed.
- *
- * @param[in] N
- *          N specifies the number of columns of the matrix op( B ) and of the matrix C. N >= 0.
- *          N specifies the number of rows of the matrix op( A ) and of the matrix C. N >= 0.
- *
- * @param[in] K
- *          K specifies the number of columns of the matrix op( A ) and the number of rows of
- *          the matrix op( B ). K >= 0.
- *
- * @param[in] alpha
- *          alpha specifies the scalar alpha
- *
- * @param[in] A
- *          A is a LDA-by-ka matrix, where ka is K when  transA = CblasNoTrans,
- *          and is  M  otherwise.
- *
- * @param[in] LDA
- *          The leading dimension of the array A. LDA >= max(1,M).
- *
- * @param[in] B
- *          B is a LDB-by-kb matrix, where kb is N when  transB = CblasNoTrans,
- *          and is  K  otherwise.
- *
- * @param[in] LDB
- *          The leading dimension of the array B. LDB >= max(1,N).
- *
- * @param[in] beta
- *          beta specifies the scalar beta
- *
- * @param[in,out] C
- *          C is a LDC-by-N matrix.
- *          On exit, the array is overwritten by the M by N matrix ( alpha*op( A )*op( B ) + beta*C )
- *
- * @param[in] LDC
- *          The leading dimension of the array C. LDC >= max(1,M).
- *
- *******************************************************************************
- *
- * @return
- *          \retval 0 successful exit
- *
- *******************************************************************************
- *
- * @sa CHAMELEON_zgemm_Tile
- * @sa CHAMELEON_cgemm
- * @sa CHAMELEON_dgemm
- * @sa CHAMELEON_sgemm
- *
- */
-
 #define D(m, n) D##h,  m,  n
 #define L(m, n) L##h,  m,  n
 #define U(m, n) U##h,  m,  n
@@ -234,6 +154,100 @@ int xkblas_zcopyscale_async(
 	}
 #endif
 
+  //for( int i = 0; i < N; i++ )
+  //{
+  //  if( IW[i] <= 0 )
+  //  {
+  //    printf("IW[%d] <= 0\n", i);
+  //  }
+  //}
+
+
+
+  // CHECK
+#if 0
+#if (PRECISION_d == 1)
+  xkblas_sync();
+	int n = N;
+  int m = M;
+	/*
+	const double* Dc = D;
+	double* Uc = U;
+	double* Lc = L;
+	*/
+
+	double* Dc = (double*) malloc( N * ldd * sizeof(double) );
+	double* Uc = (double*) malloc( N * ldu * sizeof(double) );
+	double* Lc = (double*) malloc( M * ldl * sizeof(double) );
+	double* Li = (double*) malloc( M * ldl * sizeof(double) );
+	memset( Uc, 0, N * ldu * sizeof(double) );
+	memcpy( Lc, L, M * ldl * sizeof(double) );
+	memcpy( Li, L, M * ldl * sizeof(double) );
+	memcpy( Dc, D, N * ldd * sizeof(double) );
+	
+  // This code is valid:
+	for( int i = 0; i < n; i++ )
+	{
+		bool PIVOT_2X2 = false;
+		if( IW[i] <= 0 )
+			PIVOT_2X2 = true;
+		else
+			if( i > 0 )
+				if( IW[i-1] <= 0 )
+					continue;
+		
+		size_t DPOS = (i)*(ldd) + (i);
+		if( !PIVOT_2X2 )
+		{
+			double A11 = 1/Dc[DPOS];
+			if( should_copy )
+			{
+				for( int J = 0; J < m; J++ )
+				{
+					Uc[i*(ldu)+(J)] = Lc[i+J*(ldl)];
+				}
+			}
+			for( int J = 0; J < m; J++ )
+			{
+				Lc[i+J*(ldl)] *= A11;
+			}
+		}
+		else
+		{
+			size_t POSPV1 = DPOS;
+			size_t POSPV2 = DPOS + (ldd) + 1;
+			size_t OFFDAG = POSPV1 + 1;
+			double A11 = Dc[POSPV1];
+			double A22 = Dc[POSPV2];
+			double A12 = Dc[OFFDAG];
+			double DETPIV = A11*A22 - A12*A12;
+
+			double A11p = A22/DETPIV;
+			double A22p = A11/DETPIV;
+			double A12p = -A12/DETPIV;
+
+			for( int J = 0; J < m; J++ )
+			{
+				double MULT1 = A11p*Lc[J*(ldl) + i] 
+					     + A12p*Lc[J*(ldl) + i + 1];	
+				double MULT2 = A12p*Lc[J*(ldl) + i] 
+					     + A22p*Lc[J*(ldl) + i + 1];	
+			
+				if( should_copy )
+				{
+					Uc[i*(ldu)+J] = Lc[J*(ldl)+i];
+					Uc[(i+1)*(ldu)+J] = Lc[J*(ldl)+i+1];
+				}
+				
+				Lc[J*(ldl)+i] = MULT1;
+				Lc[J*(ldl)+i+1] = MULT2;	
+			}
+		}
+	}
+#endif
+#endif
+
+
 	for( int blockIdx_m = 0; blockIdx_m < Lh->nt; blockIdx_m++ )
 	{
 		int m = MIN(M - blockIdx_m * Lh->nb, Lh->nb);
@@ -244,6 +258,7 @@ int xkblas_zcopyscale_async(
 
 			if( IW[ blockIdx_n * Lh->mb + n - 1 ] <= 0 )
 			{
+        printf("2x2\n");
 				int n2 = MIN(N - (blockIdx_n+1) * Lh->mb, Lh->mb);
 				INSERT_TASK_zcopyscale2(m,n,n2,should_copy, has_prev,
 					IW + (blockIdx_n * Lh->mb),
@@ -268,7 +283,68 @@ int xkblas_zcopyscale_async(
 		}
 	}
 	NVTX_POP
-	return 0;
+#if 0
+#if (PRECISION_d == 1)
+  xkblas_sync();
+	bool error = false;
+	for( int i = 0; i < n; i++ )
+	{
+		for( int j = 0; j < m; j++ )
+		{
+			double delta = U[ i * ldu + j ] - Uc[ i * ldu + j ];
+			double deltaL = L[ j*ldl + i ] - Lc[ j*ldl + i ];
+      double abs_deltaL = (deltaL < 0) ? -deltaL : deltaL;
+      double abs_Lc = (Lc[j*ldl+i] < 0) ? -Lc[j*ldl+i] : Lc[j*ldl+i];
+      /*
+      if( U[i*ldu+j] != Uc[i*ldu+j] )
+      {
+        printf("Error on U[%d,%d], %E vs %E\n", i, j, U[i*ldu+j], Uc[i*ldu+j]);
+        error = true;
+      }
+      if( L[j*ldl+i] != Uc[j*ldl+i] )
+      {
+        printf("Error on L[%d,%d], %E vs %E\n", j, i, L[j*ldu+i], Lc[j*ldu+i]);
+        error = true;
+      }
+      */
+			if( delta * delta > 0.00000000001 || delta != 0 && Uc[i*ldu+j]==0.)
+			{
+				printf("Invalid values on U[%d][%d] %E vs %E delta %E\n", i, j, U[i*ldu+j], Uc[i*ldu+j], delta);
+				printf("L[%d][%d] is %E -> %E vs %E\n", j, i, Li[j*ldl+i], L[j*ldl+i], Lc[j*ldl+i]);
+				error = true;
+				//abort();
+			}
+			else if( deltaL * deltaL > 1e-13 )
+			{
+				printf("Invalid values on L[%d][%d] %E vs %E delta %E\n", j, i, L[j*ldl+i], Lc[j*ldu+i], delta);	
+        error = true;
+      }
+      else if( abs_Lc != 0 && abs_deltaL/abs_Lc > 5*1e-11 )
+      {
+				printf("Invalid values on (scaled) L[%d][%d] %E vs %E delta %E sd %E\n", j, i, L[j*ldl+i], Lc[j*ldu+i], delta, abs_deltaL/abs_Lc);	
+        error = true;
+      }
+			else
+			{
+				//printf("Valid values on U[%d][%d] %E vs %E delta %E\n", i, j, U[i*ldu+j], Uc[i*ldu+j], delta);
+			}
+		}
+	}
+
+	if( error )
+	{
+					//printf("ran with G (%d,%d) and B (%d,%d)\n", G.x, G.y, B.x, B.y);
+			printf("ran copyscale M %d N %d\n", M, N);		
+      abort();
+	}
+
+	free( Li );
+	free( Lc );
+	free( Uc );
+	free( Dc );
+#endif
+#endif
+  return 0;
 }
 
 /* CPU driver */
