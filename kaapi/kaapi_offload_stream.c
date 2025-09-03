@@ -608,6 +608,10 @@ kaapi_io_instruction_t* kaapi_offload_stream_commit(
     kaapi_io_stream_t* ios
 )
 {
+#ifdef KAAPI_NVTX
+  nvtxRangePushA( __func__ );
+  //nvtxRangePop();
+#endif
   kaapi_assert_debug(stream !=0);
   kaapi_assert((stype == KAAPI_IO_STREAM_D2H)
             || (stype == KAAPI_IO_STREAM_H2D)
@@ -660,6 +664,9 @@ kaapi_io_instruction_t* kaapi_offload_stream_commit(
 
   KAAPI_OFFLOAD_TRACE_OUT
 
+#ifdef KAAPI_NVTX
+  nvtxRangePop();
+#endif
   return inst;
 }
 
@@ -679,6 +686,10 @@ static int _kaapi_offload_onestream_process_instruction(
   kaapi_io_stream_t* ios
 )
 {
+#ifdef KAAPI_NVTX
+  nvtxRangePushA( __func__ );
+  //nvtxRangePop();
+#endif
   KAAPI_OFFLOAD_TRACE_IN
 
   kaapi_assert_debug( kaapi_offload_self_device() == stream->device );
@@ -719,6 +730,9 @@ uint64_t s0 = s;
   }
 
   KAAPI_OFFLOAD_TRACE_OUT
+#ifdef KAAPI_NVTX
+  nvtxRangePop();
+#endif
   return err;
 }
 

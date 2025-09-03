@@ -873,6 +873,10 @@ int kaapi_sched_idle_offload(
 
   do
   {
+#ifdef KAAPI_NVTX
+  nvtxRangePushA( "sleep" );
+  //nvtxRangePop();
+#endif
 #if KAAPI_SLEEP_DEVICETHREAD
     while ((device->request.op == KAAPI_DEVICEOP_NOP)
         && kaapi_queue_empty(ctxt->queue)
@@ -887,6 +891,9 @@ int kaapi_sched_idle_offload(
 #else
       if (f_fini && f_fini(arg)) goto r_exit;
 #endif
+#ifdef KAAPI_NVTX
+  nvtxRangePop();
+#endif
 
     /* highly active loop to test if task has been enqueued and if asynchronous event has been completed
        - at each loop iteration the thread test:
@@ -895,122 +902,23 @@ int kaapi_sched_idle_offload(
     task = 0;
     if ( kaapi_offload_device_accept_new_task(device) )
     {
+#ifdef KAAPI_NVTX
+  nvtxRangePushA( "trypop" );
+  //nvtxRangePop();
+#endif
       /* pop on local queue */
-      if (task ==0)
+      if (task == 0 )
         task = kaapi_fifo_queue_pop(device->ld->queue);
-
-#if KAAPI_WS_GPUTASK
-      /* no task ? try to steal */
-      if (task ==0)
-      {
-        if (tidle_start ==0) tidle_start = kaapi_get_elapsedns();
-        else if (1e-9*(kaapi_get_elapsedns() - tidle_start) > 0.01)
-#if 0//KAAPI_USE_PERFCOUNTER
-        else if ((device->cnt_task!=0) 
-              && (1e-9*(kaapi_get_elapsedns() - tidle_start) > global_max_cpudelay/kaapi_default_param.cuda_conc_kernel) ///kaapi_default_param.cuda_conc_stream_kernel)) 
-        ) 
+#ifdef KAAPI_NVTX
+  nvtxRangePop();
 #endif
-        {
-          /* Affinity: compute the best (=ldid with at least a write of the task, see IPDPS2013.
-             It remains to transfer the affinity during the steal operations where device
-             may has the capacity to select the best task or at least:
-  	       0- a task with most of its input on the device.
-  	       1- a task with inputs on the device close to the target device.
-  	       2- a task with inputs on the device. 
-  	       3- a task with inputs on the machine. 
-          */
-          kaapi_localitydomain_t* ld;
-#if 1
-          int ngpu= kaapi_localitydomain_count(KAAPI_LD_GPU);
-          float load[ngpu]; 
-          int imax[KAAPI_IMAX]; 
-          int max;
-          int min;
-          int cntzero;
-          float avrg;
-          float delta;
-          int iimax = _kaapi_compute_load_device(&min, &max, &avrg, &delta, imax, &cntzero, load);
-          float minmax = max-min;
-
-          if ((avrg > 2.0/ngpu) && (delta > 0)) 
-          //if ((avrg >= 1.0) && (delta >= 1.0*kaapi_default_param.cuda_conc_kernel))
-          //if ((avrg >= kaapi_default_param.cuda_conc_kernel/2.0) && (delta > 1.0*kaapi_default_param.cuda_conc_kernel))
-          {
-            int d = rand_r(&ctxt->seed) % 100;
-            for (int i=d; i<d+iimax; ++i)
-            {
-              kaapi_localitydomain_t* ld = kaapi_localitydomain_get_bytype(KAAPI_LD_GPU, i % iimax );
-              task = kaapi_fifo_queue_steal_with_affinity(ld->queue, device, 1);
-              if (task!=0) break;
-              task = kaapi_fifo_queue_steal_with_affinity(ld->queue, device, 2);
-              if (task!=0) break;
-            }
-            if (task ==0)
-              for (int i=d; i<d+iimax; ++i)
-              {
-                kaapi_localitydomain_t* ld = kaapi_localitydomain_get_bytype(KAAPI_LD_GPU, i % iimax );
-                task = kaapi_fifo_queue_steal_with_affinity(ld->queue, device, 3);
-                if (task!=0) break;
-              }
-#if 0
-            task = kaapi_fifo_queue_steal(ld->queue);
-            if (task==0) task = kaapi_fifo_queue_steal_with_affinity(ld->queue, device, 2);
-#endif
-#if 0 // OUTPUT
-            if (task != 0) 
-            {
-              char buffer[128];
-              char* b = buffer;
-              ssize_t sz = 0;
-              sz = sprintf(b, "%02i:: Load: Avrg=%10f, Delta=%10f, MinMax=%10f iimax:%i  ::", device->ld->ldid, avrg, delta, minmax, iimax );
-              b += sz;
-              for (int i=0; i<ngpu; ++i)
-              {
-                sz = sprintf(b, " %02i", load[i] );
-                b += sz;
-              } 
-              printf("%s\n",buffer);
-            }
-#endif
-          }
-
-#elif 0
-        {
-          int rank;
-          for (rank=1; rank<device->ld->perfrank; ++rank)
-          {
-            uint64_t affinity = device->ld->affinity[rank];
-            int nb = __builtin_popcount(affinity);
-            if (nb >0)
-            {
-              int victim = rand_r(&device->ctxt->seed) % nb;
-              int ldid = 0;
-              ldid = __builtin_ffsll(affinity);
-              for (int i=0; i<victim; ++i)
-              {
-                ldid = __builtin_ffsll(affinity);
-                kaapi_assert( ldid != 0);
-                ldid;
-                affinity &= ~(1UL << ldid);
-              }
-              kaapi_localitydomain_t* ld = kaapi_localitydomain_get(ldid);
-              task = kaapi_fifo_queue_steal_with_affinity(ld->queue, device, rank);
-            }
-            if (task !=0) break;
-          }
-          if (task ==0)
-          {
-            ld = kaapi_localitydomain_get_bytype(KAAPI_LD_GPU, rand_r(&device->ctxt->seed) % kaapi_localitydomain_count(KAAPI_LD_GPU) );
-            task = kaapi_fifo_queue_steal_with_affinity(ld->queue, device, 3);
-          }
-        }
-#endif
-        }
-      }
-#endif // KAAPI_WS_GPUTASK
     }
     if (task ==0)
     {
+#ifdef KAAPI_NVTX
+  nvtxRangePushA( "checkrequests" );
+  //nvtxRangePop();
+#endif
       /* may be request */
       switch (device->request.op)
       {
@@ -1157,9 +1065,16 @@ out_ic:
           abort();
           break;
       }
+#ifdef KAAPI_NVTX
+  nvtxRangePop();
+#endif
     }
     else
     {
+#ifdef KAAPI_NVTX
+  nvtxRangePushA( "dealwithtask" );
+  //nvtxRangePop();
+#endif
 prepare_execute:
 //printf("Tidle time: %f\n", 1e-9*(double)(kaapi_get_elapsedns() - tidle_start));
       tidle_start = 0;
@@ -1192,6 +1107,9 @@ prepare_execute:
 #endif
          kaapi_offload_poll_device( device );
       }
+#ifdef KAAPI_NVTX
+  nvtxRangePop();
+#endif
 
     }
     //kaapi_offload_poll_device( device );
@@ -1419,6 +1337,10 @@ return_value:
 */
 int kaapi_offload_device_commit(kaapi_device_t* const device)
 {
+#ifdef KAAPI_NVTX
+  nvtxRangePushA( __func__ );
+  //nvtxRangePop();
+#endif
   KAAPI_OFFLOAD_TRACE_IN
 #if _OFFLOAD_DEBUG
   fprintf(stdout, "%s: device %d/%p under commit\n", __FUNCTION__, device->device_id, (void*) device );
@@ -1443,6 +1365,9 @@ int kaapi_offload_device_commit(kaapi_device_t* const device)
 
 return_value:
   KAAPI_OFFLOAD_TRACE_OUT
+#ifdef KAAPI_NVTX
+  nvtxRangePop();
+#endif
   return err;
 }
 

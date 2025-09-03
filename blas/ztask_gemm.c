@@ -179,12 +179,13 @@ static void NAME(task_body_gpu)( kaapi_task_t* task, kaapi_thread_t* thread, voi
   double flops = FLOPS_ZGEMM(arg->m,arg->n,arg->k);
   cublasStatus_t res;
 
+/*
 #if (PRECISION_s||(CUDART_VERSION>=1100)) && (__HIP_PLATFORM_AMD__==0)
   if (arg->mm == XKBLAS_TENSOR_OP_MATH)
   {
     res = cublasSetMathMode((cublasHandle_t)handle, CUBLAS_TENSOR_OP_MATH);
     kaapi_assert(res == CUBLAS_STATUS_SUCCESS);
-    /* no possible to know in advance if all the ops use the tensor core or not */
+    // no possible to know in advance if all the ops use the tensor core or not 
   }
   else
 #endif 
@@ -194,13 +195,14 @@ static void NAME(task_body_gpu)( kaapi_task_t* task, kaapi_thread_t* thread, voi
     kaapi_assert(res == CUBLAS_STATUS_SUCCESS);
 #endif
   }
+*/
 
 #if 0//KAAPI_DEBUG
-	printf("%x:: task:%p %s[%d,%d,%d]: A[%p/%p](%i,%i) B[%p/%p](%i,%i) C[%p/%p](%i,%i)\n", pthread_self(), task, __func__,
+	printf("%x:: task:%p %s[%d,%d,%d]: A[%p/%p](%i,%i,%d){%d} B[%p/%p](%i,%i,%d){%d} C[%p/%p](%i,%i,%d)\n", pthread_self(), task, __func__,
 		arg->m, arg->n, arg->k,
-		arg->A_host_ptr, arg->A.data, arg->Am, arg->An,
-		arg->B_host_ptr, arg->B.data, arg->Bm, arg->Bn,
-		arg->C_host_ptr, arg->C.data, arg->Cm, arg->Cn);
+		arg->A_host_ptr, arg->A.data, arg->Am, arg->An, arg->lda, arg->transA,
+		arg->B_host_ptr, arg->B.data, arg->Bm, arg->Bn, arg->ldb, arg->transB,
+		arg->C_host_ptr, arg->C.data, arg->Cm, arg->Cn, arg->ldc);
 #endif
 
   res = cublasZgemm((cublasHandle_t)handle,
@@ -213,6 +215,7 @@ static void NAME(task_body_gpu)( kaapi_task_t* task, kaapi_thread_t* thread, voi
       (cuDoubleComplex*)arg->C.data, arg->ldc
   );
   kaapi_assert(res == CUBLAS_STATUS_SUCCESS);
+
 }
 
 #endif //USE CUDA

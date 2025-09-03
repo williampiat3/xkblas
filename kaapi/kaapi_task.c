@@ -1407,6 +1407,10 @@ uint32_t kaapi_sched_activate_syncpoint(
     kaapi_access_t* sync
 )
 {
+#ifdef KAAPI_NVTX
+  nvtxRangePushA( __func__ );
+  //nvtxRangePop();
+#endif
   kaapi_access_t* a;
   uint32_t activated = 0;
   if (KAAPI_ATOMIC_DECR(&sync->wc) ==0)
@@ -1429,6 +1433,9 @@ _kaapi_unlock_print();
       a = a->next;
     }
   }
+#ifdef KAAPI_NVTX
+  nvtxRangePop();
+#endif
   return activated;
 }
 
