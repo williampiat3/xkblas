@@ -41,7 +41,7 @@
 #define PNAME(x) zcopyscale##_##x
 #define SIZE_NPARAM 3
 #define NPARAM 3
-#define MODE_PARAM {KAAPI_ACCESS_MODE_R,KAAPI_ACCESS_MODE_RW,KAAPI_ACCESS_MODE_RW}
+#define MODE_PARAM {KAAPI_ACCESS_MODE_R,KAAPI_ACCESS_MODE_RW, arg->has_prev ? KAAPI_ACCESS_MODE_RW : KAAPI_ACCESS_MODE_W}
 #define ADDR_PARAM {&arg->D, &arg->L, &arg->U}
 #define VIEW_PARAM {\
     { &arg->n, &arg->n, &arg->ldd },\
