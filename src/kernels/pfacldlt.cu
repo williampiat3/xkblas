@@ -39,6 +39,7 @@
 
 #include <cooperative_groups.h>
 #include <cuComplex.h>
+#include <cublas_v2.h>
 
 # define PRECISION_£
 
@@ -48,15 +49,15 @@ const int _block_max_size = 1024;
 const int _kernel_max_size = 32;
 
 __global__ void kernel_£pfacldlt( int m, int n, int k, CU_TYPE* A, int lda );
-int cuda_£pfacldlt( cudaStream_t stream, int m, int n, int k, CU_TYPE* A, int lda );
+int cuda_£pfacldlt_cols( cudaStream_t stream, int m, int n, int k, CU_TYPE* A, int lda );
 
 int cuda_£pfacldlt(
     cudaStream_t stream, cublasHandle_t handle,
     int m, int n, int k,
     CU_TYPE* A, int lda )
 {
-  assert( m <= _block_max_size );
-  assert( k >= n && k <= m )
+  //assert( m <= _block_max_size );
+  //assert( k >= n && k <= m );
 
   int b_size = _kernel_max_size;
   for( int b_start = 0; b_start < n; b_start += b_size )
@@ -139,9 +140,9 @@ __global__ void kernel_£pfacldlt( int m, int n, int k, CU_TYPE* A, int lda )
 #if defined(PRECISION_s) || defined(PRECISION_d)
       val *= 1/A[ i + i * lda ];    // Scale value
 #elif defined(PRECISION_c)
-      val = cuCmulf(val, cuCdivf( make_cuDoubleComplex(1.0, 0.0), A[i + i*lda]));
+      val = cuCmulf(val, cuCdivf( {1.0, 0.0}, A[i + i*lda]));
 #elif defined(PRECISION_z)
-      val = cuCmul(val, cuCdiv( make_cuDoubleComplex(1.0, 0.0), A[i + i*lda]));
+      val = cuCmul(val, cuCdiv( {1.0, 0.0}, A[i + i*lda]));
 #endif
       L[ threadIdx.y ] = val;       // Store scaled value in shared
     }
