@@ -43,12 +43,12 @@ extern "C"
 int
 xkblas_£pfacldlt_tile_async(
     const size_t m, const size_t n, const size_t k,
-    const TYPE * A, const size_t Atm, const size_t Atn, const size_t Amb, const size_t Anb, const size_t lda,
+    TYPE * A, const size_t lda,
     xkrt_device_global_id_t device_global_id
 ) {
     return xkblas_get()->pfacldlt_tile_async<xkblas_precision_t::££>(
         m, n, k,
-        A, Atm, Atn, Amb, Anb, lda,
+        A, lda,
         device_global_id
     );
 }
@@ -57,7 +57,7 @@ extern "C"
 int
 xkblas_£pfacldlt_async(
     int m, int n, int k,
-    const TYPE * A, int lda,
+    TYPE * A, int lda
 ) {
     return xkblas_get()->pfacldlt_async<xkblas_precision_t::££>(m, n, k, A, lda);
 }
@@ -66,7 +66,7 @@ extern "C"
 int
 xkblas_£pfacldlt(
     int m, int n, int k,
-    const TYPE * A, int lda,
+    TYPE * A, int lda
 ) {
     return xkblas_get()->pfacldlt<xkblas_precision_t::££>(m, n, k, A, lda);
 }

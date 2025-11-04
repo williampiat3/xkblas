@@ -35,8 +35,6 @@
 ** knowledge of the CeCILL-C license and that you accept its terms.
 **/
 
-# include <xkrt/support.h>
-
 # include <xkblas/auto-tile.h>
 # include <xkblas/xkblas.hpp>
 # include <xkblas/cblas.h>
@@ -49,14 +47,6 @@
 # include <xkrt/support.h>
 
 # include <cassert>
-
-# if XKBLAS_SUPPORT_SYCL
-#  include <sycl/sycl.hpp>
-#  include <oneapi/mkl.hpp>
-#  include <sycl/ext/oneapi/backend/level_zero.hpp>
-#  include <xkblas/oneapi-mkl-helper.h>
-#  define XKBLAS_NO_DEFAULT_BLAS_ENUM
-# endif
 
 //#define MIN(a,b) (((a) < (b)) ? (a) : (b))
 
@@ -85,7 +75,7 @@ TYPED
 int
 xkblas_t::pfacldlt_tile_async(
     const size_t m, const size_t n, const size_t k,
-    const TYPE * A, const size_t lda, //const size_t Atm, const size_t Atn, const size_t Amb, const size_t Anb, const size_t lda,
+    TYPE * A, const size_t lda,
     device_global_id_t device_global_id
 ) {
 
@@ -295,7 +285,7 @@ body_cuda(
 
 TYPED
 void
-xkblas_t::task_format_create_GEMM(
+xkblas_t::task_format_create_PFACLDLT(
     task_format_t * format
 ) {
     # if XKBLAS_SUPPORT_CUDA

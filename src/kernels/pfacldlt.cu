@@ -45,12 +45,15 @@
 
 # define MIN(X, Y) (((X) < (Y)) ? (X) : (Y))
 
-const int _block_max_size = 1024;
+//const int _block_max_size = 1024;
 const int _kernel_max_size = 32;
+
+
 
 __global__ void kernel_£pfacldlt( int m, int n, int k, CU_TYPE* A, int lda );
 int cuda_£pfacldlt_cols( cudaStream_t stream, int m, int n, int k, CU_TYPE* A, int lda );
 
+extern "C"
 int cuda_£pfacldlt(
     cudaStream_t stream, cublasHandle_t handle,
     int m, int n, int k,
@@ -98,13 +101,13 @@ int cuda_£pfacldlt(
   return 0;
 }
 
-int cuda_£pfacldlt( cudaStream_t stream, int m, int n, int k, CU_TYPE* A, int lda )
+int cuda_£pfacldlt_cols( cudaStream_t stream, int m, int n, int k, CU_TYPE* A, int lda )
 { // TODO remove hardcoded dims
   dim3 Bdim = {32,32,1};
   dim3 Gdim = {(m+Bdim.x+1)/Bdim.x,1,1};
   void* args[] = { &m, &n, &k, &A, &lda };
 
-  cudaError_t err = cudaLaunchCooperativeKernel( (void*) kernel_£pfacldlt, Gdim, Bdim, (void**) args, 0, NULL );
+  cudaError_t err = cudaLaunchCooperativeKernel( (void*) kernel_£pfacldlt, Gdim, Bdim, (void**) args, 0, stream );
   if( err != cudaSuccess )
     printf("FS_cols: cuda error %d\n", err); // TODO clean all error checks
   return 0;
