@@ -419,7 +419,7 @@ XKDEFI(
 XKDEF(
     int,
     pfacldlt_tile,
-    int m, int n, int k,
-    XKTYPE * A, int lda,
+    const size_t m, const size_t n, const size_t k,
+    XKTYPE * A, const size_t lda,
     XKDEVICE device_global_id
 );
