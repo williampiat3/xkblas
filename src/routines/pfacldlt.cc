@@ -178,7 +178,7 @@ xkblas_t::pfacldlt_async(
     ...
     const device_global_id_t device_global_id = distribution2D_get(&d, tm, tn);
 */
-  const device_global_id_t device_global_id = 0;
+  const device_global_id_t device_global_id = 1;
 
   for( int b_start = 0; b_start < n; b_start += b_size )
   {
