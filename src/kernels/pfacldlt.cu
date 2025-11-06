@@ -129,9 +129,10 @@ __global__ void kernel_£pfacldlt( int m, int n, int k, CU_TYPE* A, int lda )
   for( int i = 0; i < n; i++ )
   {
     // Save pivot
-    if( id_x == i && id_y && active )
+    if( id_x == i && id_y == i && active )
     {
       A[ id_x + id_y * lda ] = val; // save pivot
+      //printf("pivot (%d,%d) = %e\n", id_x, id_y, val);
       active = false;
     }
     g.sync();
