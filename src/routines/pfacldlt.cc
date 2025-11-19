@@ -48,8 +48,6 @@
 
 # include <cassert>
 
-//#define MIN(a,b) (((a) < (b)) ? (a) : (b))
-
 XKRT_NAMESPACE_USE;
 
 typedef struct args_t
@@ -109,8 +107,8 @@ xkblas_t::pfacldlt_tile_async(
 
     # if XKRT_SUPPORT_DEBUG
     snprintf(task->label, sizeof(task->label),
-            "pfacldlt(A=(%zd,%zd))",
-            A_offset_m, A_offset_n);
+            "pfacldlt(A=%p,lda=%d,m=%d,n=%d,k=%d)",
+            A, lda, m, n, k);
     # endif /* XKRT_SUPPORT_DEBUG */
 
     const size_t Am = m;
@@ -133,6 +131,7 @@ xkblas_t::pfacldlt_async(
     int m, int n, int k,
     TYPE * A, int lda )
 {
+  //printf("pfacldlt_async m %d n %d k %d\n", m, n, k);
   if( n == 0 )
     return 0;
 
@@ -187,24 +186,54 @@ xkblas_t::pfacldlt_async(
     int n_loc = MIN( b_size, n - b_start );
     int k_loc = MIN( n_loc, k - b_start );
     //partial_front_factorization_subblock( m_loc, n_loc, k_loc, D, lda );
+    //printf("pfac m %d n %d k %d\n", m_loc, n_loc, k_loc);
     this->pfacldlt_tile_async<P>( m_loc, n_loc, k_loc, D, lda, device_global_id );
 
-    # define A(I,J) A, (I), (J), Amb, Anb, lda
     if( b_start + b_size < m )
     {
-      //TYPE* L = D + b_size * lda;
-      //TYPE* U = D + b_size;
-      //TYPE* S = D + b_size * (lda+1);
+      TYPE* L = D + b_size * lda;
+      TYPE* U = D + b_size;
+      TYPE* S = D + b_size * (lda+1);
 
-      LOGGER_FATAL("This part of the code is not implemented yet\n");
-      return -100;
-      // TODO do TRSM + copyscale
-      if( b_start + b_size < k )
       {
-        // TODO GEMM
+        int _m = m - (b_start + b_size);
+        int _n = n_loc;
+        TYPE _alpha = (TYPE) 1.0;
+
+#define DEBUG_USE_TILED 1
+
+#if DEBUG_USE_TILED==1
+        this->trsm_tile_async<P>( CblasLeft, CblasUpper, CblasTrans, CblasUnit, _n, _m, &_alpha, D, 0, 0, _n, _n, lda, L, 0, 0, _n, _m, lda, device_global_id );
+        this->copyscale_tile_async<P>( _m, _n, true, NULL, D, 0, 0, lda, L, 0, 0, lda, U, 0, 0, lda, device_global_id );
+#else
+        this->trsm_async<P>( CblasLeft, CblasUpper, CblasTrans, CblasUnit, _n, _m, &_alpha, D, lda, L, lda );
+        this->copyscale_async<P>( _m, _n, true, NULL, D, lda, L, lda, U, lda );
+#endif
+
+        if( b_start + b_size < k )
+        {
+           // TODO handle case where gemmt can be used
+           int gemm_m = _m;
+           int gemm_n = k - (b_start + b_size);
+           int gemm_k = _n;
+           TYPE _gemm_alpha = -1.0;
+           TYPE _gemm_beta  = +1.0;
+#if DEBUG_USE_TILED==1
+          this->gemm_tile_async<P>( CblasNoTrans, CblasNoTrans,
+              gemm_m, gemm_n, gemm_k,
+              &_gemm_alpha, U, 0, 0, gemm_m, gemm_k, lda,
+                            L, 0, 0, gemm_k, gemm_n, lda,
+              &_gemm_beta,  S, 0, 0, gemm_m, gemm_n, lda, device_global_id );
+#else
+          this->gemm_async<P>( CblasNoTrans, CblasNoTrans,
+              gemm_m, gemm_n, gemm_k,
+              &_gemm_alpha, U, lda,
+                            L, lda,
+              &_gemm_beta,  S, lda );
+#endif
+        }
       }
     }
-    # undef A
   }
   LOGGER_DEBUG("FACLDLT dependency graph submitted");
   return 0;
