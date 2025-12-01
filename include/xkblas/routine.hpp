@@ -154,6 +154,7 @@ using xkblas_index_name_t = typename _xkblas_index_name_t<T>::value;
                                  \
     /* LEVEL 2 */                \
     F(COPYSCALE)                 \
+    F(COPYSCALE_CHECK)           \
     F(GEMV)                      \
                                  \
     /* LEVEL 3 */                \
@@ -173,7 +174,8 @@ using xkblas_index_name_t = typename _xkblas_index_name_t<T>::value;
     F(SPMV)                      \
                                  \
     /* MUMPS - ADDONS */         \
-    F(PFACLDLT)
+    F(PFACLDLT)                  \
+    F(PFACLDLT_CHECK)
 
 // Now define the enum using the macro
 typedef enum    xkblas_routine_t
@@ -227,6 +229,10 @@ xkblas_routine_name(xkblas_routine_t k)
     F(C,     COPYSCALE)                             \
     F(D,     COPYSCALE)                             \
     F(Z,     COPYSCALE)                             \
+    F(S,     COPYSCALE_CHECK)                       \
+    F(C,     COPYSCALE_CHECK)                       \
+    F(D,     COPYSCALE_CHECK)                       \
+    F(Z,     COPYSCALE_CHECK)                       \
     F(S,     GEMV)                                  \
     F(C,     GEMV)                                  \
     F(D,     GEMV)                                  \
@@ -280,6 +286,10 @@ xkblas_routine_name(xkblas_routine_t k)
    F(S,      PFACLDLT)                              \
    F(C,      PFACLDLT)                              \
    F(D,      PFACLDLT)                              \
-   F(Z,      PFACLDLT)
+   F(Z,      PFACLDLT)                              \
+   F(S,      PFACLDLT_CHECK)                        \
+   F(C,      PFACLDLT_CHECK)                        \
+   F(D,      PFACLDLT_CHECK)                        \
+   F(Z,      PFACLDLT_CHECK)
 
 # endif /* __XKBLAS_ROUTINE_DECL_H__ */

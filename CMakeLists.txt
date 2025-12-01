@@ -46,7 +46,7 @@ SET(XKBLAS_ROUTINES
     axpby axpy copy divcopy dot fill nrm2 scalcopy scal
 
     # level 2
-    copyscale gemv
+    copyscale copyscale_check gemv
 
     # level 3
     gemm gemmt herk symm syr2k syrk trmm trsm
@@ -58,7 +58,7 @@ SET(XKBLAS_ROUTINES
     spmv
 
     # mumps-addons
-    pfacldlt
+    pfacldlt pfacldlt_check
 )
 SET(XKBLAS_ROUTINES_PRECISIONS s c d z)
 

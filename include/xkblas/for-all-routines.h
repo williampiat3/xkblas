@@ -80,6 +80,17 @@ XKDEF(int,
 );
 
 XKDEF(int,
+    copyscale_check,
+    int m, int n,
+    int should_copy,
+    int * IW,
+    const XKTYPE * D, int ldd,
+          XKTYPE * L, int ldl,
+          XKTYPE * U, int ldu,
+    double uu, int offset_pivot_id, int* max_valid_pivot
+);
+
+XKDEF(int,
     gemv,
     int transA,
     int m, int n,
@@ -253,6 +264,13 @@ XKDEF(
     XKTYPE * A, int lda
 );
 
+XKDEF(
+    int,
+    pfacldlt_check,
+    int m, int n, int k,
+    XKTYPE * A, int lda,
+    double uu, int offset_pivot_id, int* max_valid_pivot
+);
 //////////////////
 /// SINGLE TILE //
 //////////////////
@@ -311,6 +329,19 @@ XKDEF(int,
           XKTYPE * U, const size_t Um, const size_t Un, int ldu,
     XKDEVICE device_global_id
 );
+
+XKDEF(int,
+    copyscale_check_tile,
+    const size_t m, const size_t n,
+    int should_copy,
+    int * IW,
+    const XKTYPE * D, const size_t Dm, const size_t Dn, int ldd,
+          XKTYPE * L, const size_t Lm, const size_t Ln, int ldl,
+          XKTYPE * U, const size_t Um, const size_t Un, int ldu,
+    double uu, int offset_pivot_id, int* max_valid_pivot,
+    XKDEVICE device_global_id
+);
+
 
 XKDEF(int,
     gemv_tile,
@@ -421,5 +452,14 @@ XKDEF(
     pfacldlt_tile,
     const size_t m, const size_t n, const size_t k,
     XKTYPE * A, const size_t lda,
+    XKDEVICE device_global_id
+);
+
+XKDEF(
+    int,
+    pfacldlt_check_tile,
+    const size_t m, const size_t n, const size_t k,
+    XKTYPE * A, const size_t lda,
+    double uu, int offset_pivot_id, int* max_valid_pivot,
     XKDEVICE device_global_id
 );
