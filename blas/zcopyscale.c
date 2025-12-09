@@ -355,30 +355,67 @@ extern int xkblas_zcopyscale_native(
 	Complex64_t* L, size_t ldl,
 	Complex64_t* U, size_t ldu)
 {
-	// TODO need to check validity ??
-	int bsizecopy = 250;	
-	for( int i_row_start = 0; i_row_start < m; i_row_start += bsizecopy )
+#if (PRECISION_d == 1)
+  // This code is valid:
+	for( int i = 0; i < n; i++ )
 	{
-		int blocksize = MIN(bsizecopy, m - i_row_start * bsizecopy);
-		for( int i_col = 0; i_col < n; i_col++ )
+		bool PIVOT_2X2 = false;
+		if( IW[i] <= 0 )
+			PIVOT_2X2 = true;
+		else
+			if( i > 0 )
+				if( IW[i-1] <= 0 )
+					continue;
+		
+		size_t DPOS = (i)*(ldd) + (i);
+		if( !PIVOT_2X2 )
 		{
-			// TODO implement 2x2 case (if needed)
-			Complex64_t A11 = 1.0/D[i_col + i_col * ldd];
+			double A11 = 1/D[DPOS];
 			if( should_copy )
 			{
-				for( int i_row = 0; i_row < blocksize; i_row++ )
+				for( int J = 0; J < m; J++ )
 				{
-					U[ (i_row_start+i_row) + i_col * ldu  ] = L[ (i_row_start+i_row) * ldl + i_col ];
+					U[i*(ldu)+(J)] = L[i+J*(ldl)];
 				}
-			}	
-			for( int i_row = 0; i_row < blocksize; i_row++ )
-			{
-				L[ (i_row_start+i_row) * ldl + i_col ] *= A11;
 			}
-
+			for( int J = 0; J < m; J++ )
+			{
+				L[i+J*(ldl)] *= A11;
+			}
 		}
-	}	
+		else
+		{
+			size_t POSPV1 = DPOS;
+			size_t POSPV2 = DPOS + (ldd) + 1;
+			size_t OFFDAG = POSPV1 + 1;
+			double A11 = D[POSPV1];
+			double A22 = D[POSPV2];
+			double A12 = D[OFFDAG];
+			double DETPIV = A11*A22 - A12*A12;
 
+			double A11p = A22/DETPIV;
+			double A22p = A11/DETPIV;
+			double A12p = -A12/DETPIV;
+
+			for( int J = 0; J < m; J++ )
+			{
+				double MULT1 = A11p*L[J*(ldl) + i] 
+					     + A12p*L[J*(ldl) + i + 1];	
+				double MULT2 = A12p*L[J*(ldl) + i] 
+					     + A22p*L[J*(ldl) + i + 1];	
+			
+				if( should_copy )
+				{
+					U[i*(ldu)+J] = L[J*(ldl)+i];
+					U[(i+1)*(ldu)+J] = L[J*(ldl)+i+1];
+				}
+				
+				L[J*(ldl)+i] = MULT1;
+				L[J*(ldl)+i+1] = MULT2;	
+			}
+		}
+	}
+#endif
 	return 0;
 }
 
