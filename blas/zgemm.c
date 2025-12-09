@@ -401,6 +401,14 @@ extern int xkblas_zgemm_native(
   const Complex64_t *B, int LDB,
   const Complex64_t* beta,  Complex64_t *C, int LDC )
 {
+  //printf("gemm %d %d %d %d %d %d\n", M, N, K, LDA, LDB, LDC);
+
+#if (PRECISION_d == 1 || PRECISION_s == 1)
+  cblas_zgemm( CblasColMajor, transA, transB, M, N, K, *alpha, A, LDA, B, LDB, *beta, C, LDC );
+#else
+  cblas_zgemm( CblasColMajor, transA, transB, M, N, K, alpha, A, LDA, B, LDB, beta, C, LDC );
+#endif
+  /*
   char trA = cblas2blas_op(transA);
   char trB = cblas2blas_op(transB);
   const KBLAS_INT iM = M;
@@ -410,5 +418,6 @@ extern int xkblas_zgemm_native(
   const KBLAS_INT iLDB = LDB;
   const KBLAS_INT iLDC = LDC;
   xkblas_zgemm_native_( &trA, &trB, &iM, &iN, &iK, alpha, A, &iLDA, B, &iLDB, beta, C, &iLDC );
+  */
   return 0;
 }

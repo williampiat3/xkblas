@@ -220,9 +220,11 @@ return xkblas_zgemmt_native(
 
     Complex64_t zbeta;
 
+    /*
     kaapi_assert_debug( 0 == xkblas_dbg_setname_with_flags( "A", Ah, 0 ) );
     kaapi_assert_debug( 0 == xkblas_dbg_setname_with_flags( "B", Bh, 0 ) );
     kaapi_assert_debug( 0 == xkblas_dbg_setname_with_flags( "C", Ch, 0 ) );
+    */
 
     /* map output of C on ressources */
     xkblas_auto_map( xkctxt, KERN_GEMMT, Ch );
@@ -435,6 +437,14 @@ extern int xkblas_zgemmt_native(
   const Complex64_t *B, int LDB,
   const Complex64_t* beta,  Complex64_t *C, int LDC )
 {
+  //printf("gemmt %d %d %d %d %d\n", N, K, LDA, LDB, LDC);
+#if (PRECISION_d == 1 || PRECISION_s == 1)
+  cblas_zgemm( CblasColMajor, transA, transB, N, N, K, *alpha, A, LDA, B, LDB, *beta, C, LDC );
+#else
+  cblas_zgemm( CblasColMajor, transA, transB, N, N, K, alpha, A, LDA, B, LDB, beta, C, LDC );
+#endif
+
+  /*
   char u = cblas2blas_fill(uplo);
   char trA = cblas2blas_op(transA);
   char trB = cblas2blas_op(transB);
@@ -444,5 +454,6 @@ extern int xkblas_zgemmt_native(
   const KBLAS_INT iLDB = LDB;
   const KBLAS_INT iLDC = LDC;
   xkblas_zgemmt_native_( &u, &trA, &trB, &iN, &iK, alpha, A, &iLDA, B, &iLDB, beta, C, &iLDC );
+  */
   return 0;
 }
