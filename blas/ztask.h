@@ -150,6 +150,20 @@ void INSERT_TASK_zcopyscale2(
 	xkblas_matrix_descr_t *Uh , size_t Um , size_t Un , size_t ldu ,
 	xkblas_matrix_descr_t *Uh2, size_t Um2, size_t Un2, size_t ldu2 );
 void register_format_zcopyscale2(void);
+void INSERT_TASK_zcopyscale_check(
+	size_t m, size_t n, bool should_copy,
+	xkblas_matrix_descr_t *D, size_t Dm, size_t Dn, size_t ldd,
+	xkblas_matrix_descr_t *L, size_t Lm, size_t Ln, size_t ldl,
+	xkblas_matrix_descr_t *U, size_t Um, size_t Un, size_t ldu,
+  double uu, int offset_pivot, int *max_valid_pivot
+);
+void register_format_zcopyscale_check(void);
+void INSERT_TASK_zpfacldlt_check(
+  size_t m, size_t n, size_t k,
+  xkblas_matrix_descr_t *A, size_t Am, size_t An, size_t lda,
+  double uu, int offset_pivot, int *max_valid_pivot
+);
+void register_format_zpfacldlt_check(void);
 #endif // XKBLAS_BUILD_COPYSCALE
 #endif
 

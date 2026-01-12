@@ -34,7 +34,7 @@ include_directories(${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} ${BL
 # Bootstrap 
 set(BLAS_FUNCTION_LIST gemm gemmt trsm trmm syrk syr2k symm herk her2k hemm)
 if (XKBLAS_BUILD_COPYSCALE)
-	list(APPEND BLAS_FUNCTION_LIST copyscale copyscale2)
+	list(APPEND BLAS_FUNCTION_LIST copyscale copyscale2 copyscale_check pfacldlt_check)
 endif()
 
 # internal_register.h
@@ -89,10 +89,10 @@ list(APPEND SOURCES_Z
 
 if (XKBLAS_BUILD_COPYSCALE)
 	add_compile_options("-DXKBLAS_BUILD_COPYSCALE=1")
-	list(APPEND SOURCES_S scopyscale.c stask_copyscale.c stask_copyscale2.c scopyscale.cu)
-	list(APPEND SOURCES_D dcopyscale.c dtask_copyscale.c dtask_copyscale2.c dcopyscale.cu)
-	list(APPEND SOURCES_C ccopyscale.c ctask_copyscale.c ctask_copyscale2.c ccopyscale.cu)
-	list(APPEND SOURCES_Z zcopyscale.c ztask_copyscale.c ztask_copyscale2.c zcopyscale.cu)
+	list(APPEND SOURCES_S scopyscale.c stask_copyscale.c stask_copyscale2.c stask_copyscale_check.c stask_pfacldlt_check.c scopyscale.cu spfacldlt.cu)
+	list(APPEND SOURCES_D dcopyscale.c dtask_copyscale.c dtask_copyscale2.c dtask_copyscale_check.c dtask_pfacldlt_check.c dcopyscale.cu dpfacldlt.cu)
+	list(APPEND SOURCES_C ccopyscale.c ctask_copyscale.c ctask_copyscale2.c ctask_copyscale_check.c ctask_pfacldlt_check.c ccopyscale.cu cpfacldlt.cu)
+	list(APPEND SOURCES_Z zcopyscale.c ztask_copyscale.c ztask_copyscale2.c ztask_copyscale_check.c ztask_pfacldlt_check.c zcopyscale.cu zpfacldlt.cu)
 endif()
 
 list(APPEND GENERATED_SOURCES ${SOURCES_S} ${SOURCES_D} ${SOURCES_C})
@@ -144,6 +144,10 @@ set(CUDA_SOURCES
 	${CMAKE_CURRENT_BINARY_DIR}/scopyscale.cu
 	${CMAKE_CURRENT_BINARY_DIR}/dcopyscale.cu
 	${CMAKE_CURRENT_BINARY_DIR}/ccopyscale.cu
+	${CMAKE_CURRENT_SOURCE_DIR}/zpfacldlt.cu
+	${CMAKE_CURRENT_BINARY_DIR}/spfacldlt.cu
+	${CMAKE_CURRENT_BINARY_DIR}/dpfacldlt.cu
+	${CMAKE_CURRENT_BINARY_DIR}/cpfacldlt.cu
 )
 endif()
 
@@ -226,8 +230,12 @@ else()
             ${CMAKE_CURRENT_BINARY_DIR}/scopyscale.cu
             ${CMAKE_CURRENT_BINARY_DIR}/dcopyscale.cu
             ${CMAKE_CURRENT_BINARY_DIR}/ccopyscale.cu
+            ${CMAKE_CURRENT_SOURCE_DIR}/zpfacldlt.cu
+            ${CMAKE_CURRENT_BINARY_DIR}/spfacldlt.cu
+            ${CMAKE_CURRENT_BINARY_DIR}/dpfacldlt.cu
+            ${CMAKE_CURRENT_BINARY_DIR}/cpfacldlt.cu
           )
-	  set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -arch=native --ptxas-options=\"-v\"") #-G -g")
+	  set(CUDA_NVCC_FLAGS "${CUDA_NVCC_FLAGS} -arch=native --ptxas-options=\"-v\"") # -G -g")
           set_source_files_properties( CUDA_SOURCES, PROPERTIES LANGUAGE CUDA )
           cuda_compile(cuda_objects ${CUDA_SOURCES} MODULE )
         endif()

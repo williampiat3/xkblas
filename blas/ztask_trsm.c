@@ -90,6 +90,8 @@ void INSERT_TASK_ztrsm(
     Complex64_t alpha, xkblas_matrix_descr_t *Ah, size_t Am, size_t An, size_t lda,
     xkblas_matrix_descr_t *Bh, size_t Bm, size_t Bn, size_t ldb)
 {
+    //printf("%s(%d, %d, %d, %d, %ld, %ld, %p %ld %ld, %ld, %p %ld %ld, %ld)\n",
+    //    __func__, side, uplo, transA, diag, m, n, Ah, Am, An, lda, Bh, Bm, Bn, ldb);
     kaapi_task_t* task;
     xkblas_context_t* ctxt = xkblas_context_get();
     kaapi_thread_t* thread = ctxt->kthread;

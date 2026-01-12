@@ -20,11 +20,20 @@
 #include <stdio.h>
 
 #include<ztask_internal.h>
+#include <cublas_v2.h>
 
 // Define fuctions as extern C so they can be linked with a C linker
 extern "C" {
 void cuda_zcopyscale ( cudaStream_t, size_t, size_t, bool, bool, int*,
 								const cuDoubleComplex*, size_t, cuDoubleComplex*, size_t, cuDoubleComplex*, size_t );
+
+void cuda_zcopyscale_check( 
+	cudaStream_t cuda_stream, size_t m, size_t n, bool should_copy,
+	const cuDoubleComplex* D, size_t ldd,
+	cuDoubleComplex* L, size_t ldl,
+	cuDoubleComplex* U, size_t ldu,
+  double uu, int offset_pivot_id, int* max_valid_pivot );
+
 void cuda_zcopyscale2( cudaStream_t, size_t, size_t, bool, bool, int*,
 								const cuDoubleComplex*, size_t, const cuDoubleComplex*, size_t, const cuDoubleComplex*, size_t,
 								cuDoubleComplex*, size_t, cuDoubleComplex*, size_t, cuDoubleComplex*, size_t, cuDoubleComplex*, size_t );
@@ -53,8 +62,8 @@ __global__ void kernel_zcopyscale_2x2(
 		fc++;
 	}
 
-	int idxx = threadIdx.x + blockIdx.x * blockDim.x;
-	int idxy = threadIdx.y + blockIdx.y * blockDim.y;
+	//int idxx = threadIdx.x + blockIdx.x * blockDim.x;
+	//int idxy = threadIdx.y + blockIdx.y * blockDim.y;
 
 	int row_count = lr - fr + 1;
 	int col_count = lc - fc + 1;
@@ -191,8 +200,8 @@ __global__ void kernel_zcopyscale_2x2_2(
 		fc++;
 	}
 
-	int idxx = threadIdx.x + blockIdx.x * blockDim.x;
-	int idxy = threadIdx.y + blockIdx.y * blockDim.y;
+	//int idxx = threadIdx.x + blockIdx.x * blockDim.x;
+	//int idxy = threadIdx.y + blockIdx.y * blockDim.y;
 
 	int row_count = lr - fr + 1;
 	int col_count = lc - fc + 1;
@@ -399,6 +408,120 @@ __global__ void kernel_zcopyscale_1x1(
 		ret.y = V.x * X.y + V.y * X.x;
 #endif
 		L[ idx_x + idx_y * ldl ] = ret;
+	}
+}
+
+__global__ void kernel_zcopyscale_check_1x1( 
+		int m, int n, bool should_copy, 
+		const cuDoubleComplex* D, size_t ldd, 
+		cuDoubleComplex* L, size_t ldl,
+		cuDoubleComplex* U, size_t ldu,
+    double uu, int offset_pivot_id, int* max_valid_pivot )
+{	// Expect squared Blocks
+	extern __shared__ cuDoubleComplex shm_ptr[];
+	cuDoubleComplex* shm_L = shm_ptr;
+	cuDoubleComplex* shm_X = shm_ptr + blockDim.x * blockDim.y;
+	cooperative_groups::thread_block block_group = cooperative_groups::this_thread_block();
+
+	int idx_x = blockDim.x * blockIdx.x + threadIdx.x;
+	int idx_y = blockDim.y * blockIdx.y + threadIdx.y;
+
+	int col_count = min( blockDim.x * (blockIdx.x + 1), n ) - blockDim.x * blockIdx.x;
+	int row_count = min( blockDim.y * (blockIdx.y + 1), m ) - blockDim.y * blockIdx.y;
+
+	// Load L in shared
+	if( threadIdx.x < col_count && threadIdx.y < row_count )
+	{ // TODO deal with bank conflict (cf nvidia blog)
+		size_t s_pos = threadIdx.x + threadIdx.y * blockDim.x;
+		size_t l_pos = idx_x + idx_y * ldl;
+		shm_L[ s_pos ] = L[ l_pos ];
+	}
+	block_group.sync(); // Wait L loaded in shared
+
+	// Transpose in U
+	if( should_copy && threadIdx.x < row_count && threadIdx.y < col_count )
+	{
+		size_t pos_block_u = (blockDim.x * blockIdx.x) * ldu + (blockDim.y * blockIdx.y);
+		size_t s_pos = threadIdx.x * blockDim.x + threadIdx.y;
+		size_t u_pos = pos_block_u + threadIdx.x + threadIdx.y * ldu;
+
+		U[ u_pos ] = shm_L[ s_pos ];	
+	}
+
+	// Update L
+	if( threadIdx.y == 0 && idx_x < n )
+	{
+		cuDoubleComplex Dxx = D[ idx_x + idx_x * ldd ];
+		cuDoubleComplex X;
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+		X = 1/Dxx;
+#else
+		X.x = +Dxx.x / ( Dxx.x*Dxx.x + Dxx.y*Dxx.y );
+		X.y = -Dxx.y / ( Dxx.x*Dxx.x + Dxx.y*Dxx.y );
+#endif
+		shm_X[threadIdx.x] = X;
+	}
+	block_group.sync(); // Wait D loaded in shared
+
+	if( threadIdx.x < col_count && threadIdx.y < row_count )
+	{
+		cuDoubleComplex V = shm_L[ threadIdx.x + threadIdx.y * blockDim.x ];
+		cuDoubleComplex	X = shm_X[ threadIdx.x ];
+		cuDoubleComplex ret;
+
+    double abs_ret;
+#if (PRECISION_s == 1) || (PRECISION_d == 1)
+		ret = V * X;
+    abs_ret = abs(ret);
+#else
+		ret.x = V.x * X.x - V.y * X.y;
+		ret.y = V.x * X.y + V.y * X.x;
+    abs_ret = sqrt( ret.x * ret.x + ret.y * ret.y );
+#endif
+    if( abs_ret > 1/uu )
+    {
+      atomicMin( max_valid_pivot, idx_x + offset_pivot_id );
+    }
+		L[ idx_x + idx_y * ldl ] = ret;
+	}
+}
+
+void cuda_zcopyscale_check( 
+	cudaStream_t cuda_stream, size_t m, size_t n, bool should_copy,
+	const cuDoubleComplex* D, size_t ldd,
+	cuDoubleComplex* L, size_t ldl,
+	cuDoubleComplex* U, size_t ldu,
+  double uu, int offset_pivot_id, int* max_valid_pivot )
+{
+	int minGridSize = 0;
+	int blockSize = 0;
+	cudaOccupancyMaxPotentialBlockSize(
+		&minGridSize,
+		&blockSize,
+		kernel_zcopyscale_check_1x1,
+		0, 0 );
+
+	unsigned int bs = floor(sqrt(blockSize)); 
+	bs |= bs >> 1;
+	bs |= bs >> 2;
+	bs |= bs >> 4;
+	bs |= bs >> 8;
+	bs |= bs >> 16;
+	bs &= ~(bs >> 1);
+	
+	dim3 T = { (unsigned int) n, (unsigned int) m, 1 }; // How many threads we need
+	dim3 B = { bs, bs, 1 }; // Bloc shape
+	dim3 G = { (T.x + B.x - 1)/B.x,  (T.y + B.y - 1)/B.y, (T.z + B.z - 1)/B.z }; // Grid
+	int element_in_shared= B.x*(B.y+1);
+	size_t shared_size = sizeof(cuDoubleComplex) * element_in_shared;	// ~16kB, all cuda GPU have 48kB available
+	kernel_zcopyscale_check_1x1<<<G,B,shared_size,cuda_stream>>>( m, n, should_copy, D, ldd, L, ldl, U, ldu, uu, offset_pivot_id, max_valid_pivot );	
+		
+	cudaError_t err;
+	err = cudaGetLastError();
+	if( err != cudaSuccess )
+	{
+		printf("Status after copyscale launch: %d %s\n", err, cudaGetErrorName(err));
+		abort();
 	}
 }
 
@@ -733,7 +856,7 @@ void cuda_zcopyscale2(
 		printf("Status after copyscale launch: %d %s\n", err, cudaGetErrorName(err));
 		abort();
 	}
-	err = cudaDeviceSynchronize();
+	//err = cudaDeviceSynchronize();
 	//printf("status after copyscale sync: %d %s\n", err, cudageterrorname(err));
 
 	// Check validity

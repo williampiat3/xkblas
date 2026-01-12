@@ -111,6 +111,9 @@ void INSERT_TASK_zgemm(
                        xkblas_matrix_descr_t *Bh, size_t Bm, size_t Bn, size_t ldb,
     Complex64_t beta,  xkblas_matrix_descr_t *Ch, size_t Cm, size_t Cn, size_t ldc)
 {
+    //printf("%s(%d, %d, %ld, %ld, %ld, %p %ld %ld, %ld, %p %ld %ld, %ld, %p %ld %ld, %ld)\n",
+    //    __func__, transA, transB, m, n, k, Ah, Am, An, lda, Bh, Bm, Bn, ldb, Ch, Cm, Cn, ldc );
+
     kaapi_task_t* task;
     xkblas_context_t* ctxt = xkblas_context_get();
     kaapi_thread_t* thread = ctxt->kthread;

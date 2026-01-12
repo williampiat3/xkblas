@@ -395,6 +395,17 @@
 #define DATA_DCOPYSCALE(m,n) (1.0*sizeof(double)*DATA__COPYSCALE((n),(m)))
 #define DATA_SCOPYSCALE(m,n) (1.0*sizeof(float)*DATA__COPYSCALE((n),(m)))
 
+#define FLOPS_ZPFACLDLT(n,m,k) (4.0*n*m*k)
+#define FLOPS_CPFACLDLT(n,m,k) (4.0*n*m*k)
+#define FLOPS_DPFACLDLT(n,m,k) (1.0*n*m*k)
+#define FLOPS_SPFACLDLT(n,m,k) (1.0*n*m*k)
+
+#define DATA__PFACLDLT(m)     ((DATA_MAT((m),(m))))
+#define DATA_ZPFACLDLT(m,n,k) (sizeof(double complex)*DATA__PFACLDLT((m)))
+#define DATA_CPFACLDLT(m,n,k) (sizeof(float complex)*DATA__PFACLDLT((m)))
+#define DATA_DPFACLDLT(m,n,k) (sizeof(double)*DATA__PFACLDLT((m)))
+#define DATA_SPFACLDLT(m,n,k) (sizeof(float)*DATA__PFACLDLT((m)))
+
 #define DATA__TRSM(s,m,n) ((s) == CblasLeft ? (0.5*DATA_MAT((m),(m))+2*DATA_MAT((m),(n))) : (0.5*DATA_MAT((n),(n))+2*DATA_MAT((n),(m))))
 #define DATA_ZTRSM(s,m,n) (1.0*sizeof(double complex)*DATA__TRSM((s),(m),(n)))
 #define DATA_CTRSM(s,m,n) (1.0*sizeof(float complex)*DATA__TRSM((s),(m),(n)))

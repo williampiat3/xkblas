@@ -1773,6 +1773,7 @@ int xkblas_sync(void)
 #if defined(KAAPI_NVTX)
   nvtxRangePushA( __func__ );
 #endif //defined(KAAPI_NVTX)
+  //printf("[XKBLAS][CALL] %s()\n", __func__);
   xkblas_context_t* xk_ctxt = xkblas_context_get();
   kaapi_context_t* ctxt = kaapi_thread2context(xk_ctxt->kthread);
 #if BUG_2022_03_18
@@ -1852,6 +1853,7 @@ printf("%p:: %30.30s , end sync id: %lu, #handle: %i, #count activated: %i\n\n\n
  */
 int xkblas_memory_invalidate_caches(void)
 {
+  //printf("[XKBLAS][CALL] %s()\n", __func__);
 #if BUG_2022_03_18
   printf("%p:: %30.30s\n", pthread_self(), __FUNCTION__);
 #endif
@@ -2520,9 +2522,9 @@ printf("%s::%s L0: (M,N,K)=(%llu, %llu, %llu), (W,Wt,D,Pavrg)=(%g,%g,%g,%g) => N
 
 #if 1
   if (force_todefault_mapping==0)
-    printf("%s:: Under L0: #GPUS=%i, GPU[0]:%i, M:%i, N:%i, K:%i -> NB=%i\n", __func__, xkctxt->ngpus, xkctxt->gpuset[0], M,N,K,NB);
+    printf("%s:: Under L0: #GPUS=%i, GPU[0]:%i, M:%li, N:%li, K:%li -> NB=%li\n", __func__, xkctxt->ngpus, xkctxt->gpuset[0], M,N,K,NB);
   else
-    printf("%s:: #GPUS=%i, M:%i, N:%i, K:%i -> NB=%i\n", __func__, xkctxt->ngpus, M,N,K,NB);
+    printf("%s:: #GPUS=%i, M:%li, N:%li, K:%li -> NB=%li\n", __func__, xkctxt->ngpus, M,N,K,NB);
 #endif
   return NB;
 }
@@ -2747,12 +2749,12 @@ void coherency_check()
 		{
 			if( curr->prev->ptr >= curr->ptr )
 			{
-				printf("[SEG][%p] %p invalid prev ptr\n\n\n\n", pthread_self(), curr);
+				printf("[SEG][%p] %p invalid prev ptr\n\n\n\n", (void*) pthread_self(), curr);
 				exit(1);
 			}
 			if( curr->prev->next != curr )
 			{
-				printf("[SEG][%p] %p invalid prev next\n\n\n\n", pthread_self(), curr);
+				printf("[SEG][%p] %p invalid prev next\n\n\n\n", (void*) pthread_self(), curr);
 				exit(1);
 			}
 		}	
@@ -2760,7 +2762,7 @@ void coherency_check()
 		{
 			if( curr->free_prev != NULL )
 			{
-				printf("[SEG][%p] %p invalid free prev after no next\n\n\n\n", pthread_self(), curr);
+				printf("[SEG][%p] %p invalid free prev after no next\n\n\n\n", (void*) pthread_self(), curr);
 				exit(1);
 			}
 		}
@@ -2768,12 +2770,12 @@ void coherency_check()
 		{
 			if( curr->next->ptr <= curr->ptr )
 			{
-				printf("[SEG][%p] %p invalid next ptr\n\n\n\n", pthread_self(), curr);
+				printf("[SEG][%p] %p invalid next ptr\n\n\n\n", (void*) pthread_self(), curr);
 				exit(1);
 			}
 			if( curr->next->prev != curr )
 			{
-				printf("[SEG][%p] %p invalid next prev\n\n\n\n", pthread_self(), curr);
+				printf("[SEG][%p] %p invalid next prev\n\n\n\n", (void*) pthread_self(), curr);
 				exit(1);
 			}
 		}
@@ -2781,7 +2783,7 @@ void coherency_check()
 		{
 			if( curr->free_next != NULL )
 			{
-				printf("[SEG][%p] %p invalid free next after no next\n\n\n\n", pthread_self(), curr);
+				printf("[SEG][%p] %p invalid free next after no next\n\n\n\n", (void*) pthread_self(), curr);
 				exit(1);
 			}
 		}
@@ -2792,12 +2794,12 @@ void coherency_check()
 			{
 				if( curr->free_prev->ptr >= curr->ptr )
 				{
-					printf("[SEG][%p] %p invalid free prev ptr\n\n\n\n", pthread_self(), curr);
+					printf("[SEG][%p] %p invalid free prev ptr\n\n\n\n", (void*) pthread_self(), curr);
 					exit(1);
 				}
 				if( curr->free_prev->free_next != curr )
 				{
-					printf("[SEG][%p] %p invalid free prev next\n\n\n\n", pthread_self(), curr);
+					printf("[SEG][%p] %p invalid free prev next\n\n\n\n", (void*) pthread_self(), curr);
 					exit(1);
 				}
 			}
@@ -2805,7 +2807,7 @@ void coherency_check()
 			{
 				if( curr != free_segment_list )
 				{
-					printf("[SEG][%p] %p invalid free segment list\n\n\n\n", pthread_self(), curr);
+					printf("[SEG][%p] %p invalid free segment list\n\n\n\n", (void*) pthread_self(), curr);
 					exit(1);
 				}
 			}	
@@ -2813,12 +2815,12 @@ void coherency_check()
 			{
 				if( curr->free_next->ptr <= curr->ptr )
 				{
-					printf("[SEG][%p] %p invalid free next ptr\n\n\n\n", pthread_self(), curr);
+					printf("[SEG][%p] %p invalid free next ptr\n\n\n\n", (void*) pthread_self(), curr);
 					exit(1);
 				}
 				if( curr->free_next->free_prev != curr )
 				{
-					printf("[SEG][%p] %p invalid free next prev\n\n\n\n", pthread_self(), curr);
+					printf("[SEG][%p] %p invalid free next prev\n\n\n\n", (void*) pthread_self(), curr);
 					exit(1);
 				}
 			}
@@ -2828,28 +2830,28 @@ void coherency_check()
 		{ // Non-free segment
 			if( curr->free_prev != NULL )
 			{
-				printf("[SEG][%p] %p invalid free prev\n\n\n\n", pthread_self(), curr);
+				printf("[SEG][%p] %p invalid free prev\n\n\n\n", (void*) pthread_self(), curr);
 				exit(1);
 			}	
 			if( curr->free_next != NULL )
 			{
-				printf("[SEG][%p] %p invalid free next\n\n\n\n", pthread_self(), curr);
+				printf("[SEG][%p] %p invalid free next\n\n\n\n", (void*) pthread_self(), curr);
 				exit(1);
 			}
 		}
 	
 		curr = curr->next;
 	}
-	printf("[SEG][%p] Coherency check ok\n", pthread_self());
+	printf("[SEG][%p] Coherency check ok\n", (void*) pthread_self());
 }
 
 void print_segments()
 {
-	printf("[SEG][%p] free_start %p\n", pthread_self(), free_segment_list);
+	printf("[SEG][%p] free_start %p\n", (void*) pthread_self(), free_segment_list);
 	struct memory_segment* curr = first_segment;
 	while( curr )
 	{
-		printf("[SEG][%p]   seg: %p, %p[%p] -> %p (%p,%p,%p), %d\n", pthread_self(), curr, curr->ptr, curr->size, curr->next, curr->prev, curr->free_prev, curr->free_next, curr->state);
+		printf("[SEG][%p]   seg: %p, %p[%ld] -> %p (%p,%p,%p), %d\n", (void*) pthread_self(), curr, (void*) curr->ptr, curr->size, curr->next, curr->prev, curr->free_prev, curr->free_next, curr->state);
 		curr = curr->next;
 	}
 	coherency_check();
@@ -2956,7 +2958,7 @@ void xkblas_free_work_pos( void* ptr )
 	}
 	if(curr == NULL || (curr->state & FREE_STATE))
 	{ // curr does not exist or is already free
-	        printf("[SEG][%p] Curr err %p\n", pthread_self(), curr);
+	        printf("[SEG][%p] Curr err %p\n", (void*) pthread_self(), curr);
 		exit(1); // TODO clean this
 	}
 
@@ -3082,7 +3084,7 @@ void* memset_init_thread_function(void* args)
 	while( pos < ((uintptr_t) bargs->pos) + bargs->size )
 	{
 		size_t min = (keep < bargs->element_size) ? keep : bargs->element_size;
-		printf("memset %x at [%p,%p[ | %x/%x\n", min, pos, pos + min, keep, bargs->size);
+		printf("memset %lx at [%p,%p[ | %lx/%lx\n", min, (void*) pos, (void*) pos + min, keep, bargs->size);
 		driver->f_memset( (void*) pos, 0, min );
 		xkblas_free_work_pos( (void*) pos );
 		pos += bargs->element_size;

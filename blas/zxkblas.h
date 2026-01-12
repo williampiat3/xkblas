@@ -162,6 +162,11 @@ extern int xkblas_zcopyscale_async(
 	Complex64_t* L, size_t ldl,
 	Complex64_t* U, size_t ldu);
 
+extern int xkblas_zpfacldlt_check_async(
+  size_t m, size_t n, size_t k,
+  Complex64_t* A, size_t lda,
+  double uu, int* max_valid_pivot);
+
 extern int xkblas_zcopyscale_native(
 	size_t m, size_t n, bool should_copy,
 	int* IW,

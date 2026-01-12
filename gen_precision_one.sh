@@ -170,8 +170,10 @@ echo "generate $f for precision $p on directory $dir"
         -e "s+zher2k+${p}her2k+g" \
         -e "s+Zher2k+${pm}her2k+g" \
         -e "s+ZPOTRF+${pm}POTRF+g" \
-	-e "s+zcopyscale+${p}copyscale+g" \
-	-e "s+ZCOPYSCALE+${pm}COPYSCALE+g" \
+	      -e "s+zcopyscale+${p}copyscale+g" \
+	      -e "s+ZCOPYSCALE+${pm}COPYSCALE+g" \
+	      -e "s+zpfacldlt+${p}pfacldlt+g" \
+	      -e "s+ZPFACLDLT+${pm}PFACLDLT+g" \
         -e "s+cuDoubleComplex+${cutype}+g" \
         -e "s+kaapi_dcplx_format+${ctype_format}+g" $temp/.tmp > $temp/.tmp2
     mv $temp/.tmp2 $temp/.tmp
