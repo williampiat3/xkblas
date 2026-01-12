@@ -1249,7 +1249,7 @@ static void kaapi_memory_print_cache_stats(
   }
 //  printf("Eviction from device: %li\n", lid );
 #if KAAPI_DEBUG
-  printf("  -- size_alloc: %li, size_dev_alloc: %li, size_free: %li\n", lid, device->size_alloc, device->size_dev_alloc, device->size_free);
+  printf("  -- device: %d, size_alloc: %li, size_dev_alloc: %li, size_free: %li\n", lid, device->size_alloc, device->size_dev_alloc, device->size_free);
 #endif
   printf("  -- list: %s\n", msg);
   printf("Total size : %lu\n", (unsigned long int)total_size);
@@ -3034,7 +3034,7 @@ int kaapi_dsm_register_device(
  #if KAAPI_DEBUG
     if (dsm->nodes[lid] !=0) {
       _kaapi_lock_print();
-      printf("%x:: In %s: device lid:%i seems to be already initialized to device:%p, try to initialize it againto devie:%p\n", 
+      printf("%lx:: In %s: device lid:%i seems to be already initialized to device:%p, try to initialize it againto devie:%p\n", 
          pthread_self(), __func__, lid, dsm->nodes[lid], device );
       _kaapi_unlock_print();
     }

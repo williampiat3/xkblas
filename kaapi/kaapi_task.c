@@ -156,6 +156,7 @@ printf("Realloc queue: size=%i\n", newsize);
 */
 int32_t kaapi_task_commit(kaapi_thread_t* thread, kaapi_task_t* task)
 {
+  //printf("[KAAPI][DEBUG][%lx] commit task %p on kaapi_thread %p \n", pthread_self(), task, thread);
   KAAPI_EVENT_PUSH3( &(kaapi_thread2context(thread)->kproc), KAAPI_EVT_TASK_EXEC,
        0 /* push */, task, kaapi_task_getformat(task)->fmtid, kaapi_task_getargs(task)
   );
@@ -396,6 +397,7 @@ static kaapi_ldid_t kaapi_compute_best_ld( kaapi_task_t* task)
 */
 int32_t kaapi_thread_push( kaapi_thread_t* thread, kaapi_task_t* task)
 {
+  //printf("[KAAPI][DEBUG][%lx] push task %p on kaapi_thread %p \n", pthread_self(), task, thread);
   kaapi_context_t* ctxt = kaapi_thread2context(thread);
   kaapi_assert(ctxt->ld !=0);
 

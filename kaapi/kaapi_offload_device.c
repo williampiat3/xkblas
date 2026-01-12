@@ -43,6 +43,7 @@
 #include <limits.h>
 #include <float.h>
 #include <math.h>
+#include <sched.h>
 #include <stdio.h>
 #include "kaapi_impl.h"
 #include "kaapi_offload.h"
@@ -340,6 +341,7 @@ int kaapi_offload_device_execute_task(
      void* handle
  )
 {
+  //printf("[KAAPI][%lx] %s task %p on device %p\n", pthread_self(), __func__, task, device );
 #ifdef KAAPI_NVTX
   nvtxRangePushA( __func__ );
   //nvtxRangePop();
@@ -371,6 +373,7 @@ int kaapi_offload_device_execute_task(
   nvtxRangePop();
 #endif
 
+  //printf("[KAAPI][%lx] %s(out) task %p on device %p\n", pthread_self(), __func__, task, device );
   return 0;
 }
 
@@ -925,7 +928,8 @@ int kaapi_sched_idle_offload(
         case KAAPI_DEVICEOP_NOP:
         {
           //printf("DEVICEOP_NOP\n");
-          pthread_yield();
+          //pthread_yield(); // deprecated, use sched_yield instead
+          sched_yield();
           kaapi_offload_poll_device( device );
           //kaapi_slowdown_cpu();
         } break;

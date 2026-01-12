@@ -38,6 +38,7 @@
 
 #define _GNU_SOURCE
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1416,7 +1417,8 @@ static int cuda_stream_advance_pending(
           kaapi_assert_debug((res == cudaErrorNotReady)  || (res == cudaSuccess));
           if (res == cudaErrorNotReady)
             //goto break_label;
-            pthread_yield();
+            //pthread_yield();
+            sched_yield();
           else {
 #if KAAPI_USE_TRACELIB==1
             float delay; /* ms */

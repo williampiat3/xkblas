@@ -753,6 +753,7 @@ int kaapi_offload_stream_process_instruction(
             || (stype == KAAPI_IO_STREAM_ALL));
   KAAPI_OFFLOAD_TRACE_IN
 
+  //printf("[KAAPI][DEBUG][%lx] %s, self->device=%p stream->device=%p\n", __func__, kaapi_offload_self_device(), stream->device );
   kaapi_assert_debug( kaapi_offload_self_device() == stream->device );
 
   unsigned int deb;
