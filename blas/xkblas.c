@@ -2715,6 +2715,7 @@ const char* get_xkblas_info(void)
 /*
  * Unified work buffer implementation (should be moved in kaapi)
  */
+#if defined(KAAPI_DIRECT_MEMORY_MANAGEMENT)
 pthread_mutex_t work_buffer_mutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t  work_buffer_cond  = PTHREAD_COND_INITIALIZER;
 struct memory_segment {
@@ -3097,7 +3098,6 @@ void* memset_init_thread_function(void* args)
 
 /*
 */
-#if defined(KAAPI_DIRECT_MEMORY_MANAGEMENT)
 void xkblas_register_work_buffer( void* ptr, size_t size )
 {
 	pthread_mutex_lock( &work_buffer_mutex );
@@ -3156,7 +3156,6 @@ void xkblas_register_work_buffer( void* ptr, size_t size )
 	pthread_join( thread, NULL );	
 	//driver->f_memset( ptr, 0, size );
 }
-#endif
 
 
 
@@ -3193,5 +3192,6 @@ void xkblas_unregister_work_buffer( void* ptr )
 
 	pthread_mutex_unlock( &work_buffer_mutex );
 }
+#endif
 
 
