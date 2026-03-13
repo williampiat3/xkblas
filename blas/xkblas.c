@@ -101,6 +101,7 @@ static size_t NB = 0;
 void xkblas_activate_custom_alloc(){}
 void xkblas_deactivate_custom_alloc(){}
 
+#if defined(KAAPI_DIRECT_MEMORY_MANAGEMENT)
 void xkblas_host_register_direct(void* ptr,size_t size)
 {
 #if KAAPI_USE_CUDA
@@ -144,6 +145,7 @@ void xkblas_memcpy(void* dst, void* src, size_t count)
 #endif
 	driver->f_memcpy( dst, src, count );
 }
+#endif
 
 #if defined(KAAPI_UNIFIED)
 //kaapi_driver_t* _last_used_driver; // Used to allow free after malloc... not clean but current MUMPS version finalize xkblas before freeing TODO FIX
@@ -3095,6 +3097,7 @@ void* memset_init_thread_function(void* args)
 
 /*
 */
+#if defined(KAAPI_DIRECT_MEMORY_MANAGEMENT)
 void xkblas_register_work_buffer( void* ptr, size_t size )
 {
 	pthread_mutex_lock( &work_buffer_mutex );
@@ -3153,7 +3156,7 @@ void xkblas_register_work_buffer( void* ptr, size_t size )
 	pthread_join( thread, NULL );	
 	//driver->f_memset( ptr, 0, size );
 }
-
+#endif
 
 
 
