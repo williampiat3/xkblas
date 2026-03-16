@@ -2430,7 +2430,10 @@ KAAPI_CLASS_ENTRYPOINT int KAAPI_PLUGIN_ENTRYPOINT(device_commit)(kaapi_device_t
       if (access)
       {
         res = hipDeviceEnablePeerAccess(kaapi_device_ids[kaapi_device_list[j]->inherited.device_id], 0 );
-        kaapi_hip_CheckError(res);
+	if( res != hipErrorPeerAccessAlreadyEnabled )
+	{
+		kaapi_hip_CheckError(res);
+	}
 //#warning
 //printf("Device %i enable Peer Access with device %i\n", device->inherited.device_id, kaapi_device_list[j]->inherited.device_id);
         verboseok = 1;
