@@ -589,13 +589,15 @@ int kaapi_offload_properties( struct kaapi_dev_prop_t* prop )
 {
   if (prop ==0) return EINVAL;
 
-  /* Get all the drivers installed */
-  kaapi_offload_init(0);
-
   /* initialize the field */
   prop->arch = KAAPI_ARCH_UNKNOWN;
   prop->has_unified = 0;
   prop->device_count = 0;
+
+  /* Get all the drivers installed */
+  int err = kaapi_offload_init(0);
+  if (err !=0) return err;
+
   unsigned int ndevices = 0;
 
   /* */
