@@ -140,7 +140,11 @@ int main (int argc, char **argv)
     xkblas_set_param( nb, sizeof(Complex64_t) );
 
     /* Initialize Kaapi */
-    xkblas_init();
+    int err = xkblas_init();
+    if (err !=0) {
+      printf("*** error code during initialization of xkblas: %i, %s\n", err, strerror(err));
+      return -1;
+    }
 #endif
 
     /*

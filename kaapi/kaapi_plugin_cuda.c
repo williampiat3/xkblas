@@ -2675,6 +2675,15 @@ int KAAPI_PLUGIN_ENTRYPOINT(get_cuda_driver)(kaapi_driver_t* driver)
 
   if( runtimeVersion > driverVersion ) return ENOTSUP;
   
+  /* test for cublas version/architecture */
+  cublasHandle_t handle;
+  cublasStatus_t status = cublasCreate(&handle);
+  if (status != CUBLAS_STATUS_SUCCESS)
+  {
+    return ENOTSUP;
+  }
+  cublasDestroy(handle);
+
   /* */
   EP (get_name);
   EP (get_flags);
@@ -2707,5 +2716,6 @@ int KAAPI_PLUGIN_ENTRYPOINT(get_cuda_driver)(kaapi_driver_t* driver)
   EP (advise_cpu);
 #endif
 #endif //defined(KAAPI_UNIFIED)
+  return 0;
 }
 #endif

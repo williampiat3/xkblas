@@ -1561,7 +1561,8 @@ int xkblas_init(void)
   kaapi_register_format_invalidate();
   kaapi_register_format_distribute();
   KAAPI_ATOMIC_WRITE(&_xkblas_thread_idx,0);
-  kaapi_init();
+  int err = kaapi_init();
+  if (err !=0) return err;
 
   //_xkblas_global_team = kaapi_team_alloc();
 #if XKBLAS_ADAPTATIVE

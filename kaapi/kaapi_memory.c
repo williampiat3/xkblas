@@ -3177,6 +3177,7 @@ int kaapi_dsm_finalize( void )
     printf("KAAPI DSM Finalize: memory alloc: %li, free: %li\n", device_size_alloc, device_size_free );
 #endif
 
+  if (kaapi_the_dsm.nodes[0]==0) return EINVAL;
   kaapi_memory_freehashmap( &kaapi_the_dsm.nodes[0]->ht, kaapi_local_asid );
 
   err = kaapi_memory_cache_destroy( kaapi_the_dsm.nodes[0]->cache);
