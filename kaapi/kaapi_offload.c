@@ -568,7 +568,8 @@ unsigned int kaapi_offload_get_num_devices(void)
 */
 unsigned int kaapi_offload_ndevices(void)
 {
-  kaapi_offload_init(0);
+  int err = kaapi_offload_init(0);
+  if (err !=0) return 0;
 
   unsigned int ndevices = 0;
   /* */
