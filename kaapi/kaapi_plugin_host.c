@@ -663,7 +663,7 @@ KAAPI_CLASS_ENTRYPOINT void* KAAPI_PLUGIN_ENTRYPOINT(get_gpublas_handle)(kaapi_d
   /* */
 #define EP(func)  driver->f_##func = KAAPI_PLUGIN_ENTRYPOINT(func)
 
-void KAAPI_PLUGIN_ENTRYPOINT(get_host_driver)(kaapi_driver_t* driver)
+int KAAPI_PLUGIN_ENTRYPOINT(get_host_driver)(kaapi_driver_t* driver)
 {
 
   /* */
@@ -688,5 +688,6 @@ void KAAPI_PLUGIN_ENTRYPOINT(get_host_driver)(kaapi_driver_t* driver)
   EP (device_attach);
   EP (device_detach);
   EP (get_gpublas_handle);
+  return 0;
 }
 #endif

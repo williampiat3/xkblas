@@ -332,7 +332,9 @@ extern int kaapi_offload_device_execute_task(
 );
 
 /** \ingroup Offload
- Search for xkaapi plugins in KAAPI_PLUGIN_PATH and initilize then. */
+ Search for xkaapi plugins in KAAPI_PLUGIN_PATH and initilize then.
+ Return 0 in case of success, else return the error code.
+*/
 extern int kaapi_offload_init(int flag);
 
 /** \ingroup Offload

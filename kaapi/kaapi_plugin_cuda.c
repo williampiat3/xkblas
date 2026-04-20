@@ -2661,8 +2661,20 @@ KAAPI_PLUGIN_ENTRYPOINT(zniv12_sync)( int nrows, int nass1, int nelim,
 #define EP(func)                                                     \
     driver->f_##func = KAAPI_PLUGIN_ENTRYPOINT(func)
 
-void KAAPI_PLUGIN_ENTRYPOINT(get_cuda_driver)(kaapi_driver_t* driver)
+int KAAPI_PLUGIN_ENTRYPOINT(get_cuda_driver)(kaapi_driver_t* driver)
 {
+  /* test if driver/runtime are compatible together */
+  int driverVersion;
+  int runtimeVersion;
+  cudaError_t err = cudaDriverGetVersion(&driverVersion);
+  if (err != cudaSuccess) return EINVAL;
+  if (driverVersion ==0) return ENOTSUP; /* should never appears because catched by error code of cudaDriverGetVersion */
+  
+  err = cudaRuntimeGetVersion(&runtimeVersion);
+  if (err != cudaSuccess) return EINVAL;
+
+  if( runtimeVersion > driverVersion ) return ENOTSUP;
+  
   /* */
   EP (get_name);
   EP (get_flags);

@@ -365,8 +365,11 @@ uint64_t kaapi_get_elapsedns(void)
 */
 int kaapi_init(void)
 {
+  int err = 0;
+  
   /* set up runtime parameters */
-  kaapi_assert( 0 == kaapi_setup_param() );
+  err = kaapi_setup_param();
+  if (err !=0) return EINVAL;
 
 #if KAAPI_DEBUG
   /* dbg part */
@@ -374,26 +377,77 @@ int kaapi_init(void)
 #endif
 
   /* set up runtime parameters */
-  kaapi_assert( 0 == kaapi_format_init() );
+  err = kaapi_format_init();
+  if (err !=0) return EINVAL;
 
 #if KAAPI_USE_TRACELIB==1
   /* trace module */
-  kaapi_tracelib_init(0);
+  err = kaapi_tracelib_init(0);
+  if (err !=0) return EINVAL;
 #endif
 
   /* task module */
-  kaapi_taskmodule_init();
-  
-  kaapi_assert( 0 == kaapi_dsm_init() );
+  err = kaapi_taskmodule_init();
+  if (err !=0)
+  {
+#if KAAPI_USE_TRACELIB==1
+    kaapi_tracelib_finalize();
+#endif
+    return EINVAL;
+  }
+
+  err = kaapi_dsm_init();
+  if (err !=0)
+  {
+    kaapi_taskmodule_finalize();
+#if KAAPI_USE_TRACELIB==1
+    kaapi_tracelib_finalize();
+#endif
+    return EINVAL;
+  }
 
 #if KAAPI_USE_OFFLOAD
   /* initialize offload */
-  kaapi_assert(0 == kaapi_offload_init(0));
-  kaapi_assert(0 == kaapi_offload_start());
+  err = kaapi_offload_init(0);
+  if (err !=0)
+  {
+    kaapi_taskmodule_finalize();
+    kaapi_dsm_finalize();
+#if KAAPI_USE_TRACELIB==1
+    kaapi_tracelib_finalize();
+#endif
+    return err;
+  }
+
+  err = kaapi_offload_start();
+  if (err !=0)
+  {
+    kaapi_taskmodule_finalize();
+#if KAAPI_USE_OFFLOAD
+    kaapi_offload_finalize();
+#endif
+    kaapi_dsm_finalize();
+#if KAAPI_USE_TRACELIB==1
+    kaapi_tracelib_finalize();
+#endif
+    return err;
+  }
 #endif
 
   /* here all locality domain have been initialized */
-  kaapi_assert( 0 == kaapi_dsm_commit() );
+  err = kaapi_dsm_commit();
+  if (err != 0)
+  {
+    kaapi_taskmodule_finalize();
+#if KAAPI_USE_OFFLOAD
+    kaapi_offload_finalize();
+#endif
+    kaapi_dsm_finalize();
+#if KAAPI_USE_TRACELIB==1
+    kaapi_tracelib_finalize();
+#endif
+    return err;
+  }
 
   return 0;
 }

@@ -2596,8 +2596,18 @@ KAAPI_PLUGIN_ENTRYPOINT(get_gpublas_handle)(kaapi_device_t* dev)
 #define EP(func)                                                     \
     driver->f_##func = KAAPI_PLUGIN_ENTRYPOINT(func)
 
-void KAAPI_PLUGIN_ENTRYPOINT(get_hip_driver)(kaapi_driver_t* driver)
+int KAAPI_PLUGIN_ENTRYPOINT(get_hip_driver)(kaapi_driver_t* driver)
 {
+  /* test if driver/runtime are compatible together */
+  int driverVersion;
+  int runtimeVersion;
+  hipError_t err = hipDriverGetVersion(&driverVersion);
+  if (err != hipSuccess) return EINVAL;
+  err = hipRuntimeGetVersion(&runtimeVersion);
+  if (err != hipSuccess) return EINVAL;
+
+  if( runtimeVersion > driverVersion ) return ENOTSUP;
+
   /* */
   EP (get_name);
   EP (get_flags);
@@ -2626,5 +2636,6 @@ void KAAPI_PLUGIN_ENTRYPOINT(get_hip_driver)(kaapi_driver_t* driver)
   EP (malloc_unified);
   EP (free_unified);
 #endif //defined(KAAPI_UNIFIED)
+  retrun 0;
 }
 #endif
