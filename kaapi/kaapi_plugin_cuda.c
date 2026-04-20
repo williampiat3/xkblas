@@ -962,7 +962,11 @@ void* kaapi_cuda_register_thread(void* dummy )
             struct cudaMemLocation loc;
             loc.type = cudaMemLocationTypeDevice;
             loc.id = 0;
+#if CUDART_VERSION >= 13000
+            err = cudaMemAdvise(req.ptr, req.size, cudaMemAdviseSetPreferredLocation, loc );
+#else
             err = cudaMemAdvise_v2(req.ptr, req.size, cudaMemAdviseSetPreferredLocation, loc );
+#endif
       //err = cudaMemPrefetchAsync( req.ptr, req.size, 0, NULL );
           } else
 #endif
@@ -986,7 +990,11 @@ void* kaapi_cuda_register_thread(void* dummy )
             struct cudaMemLocation loc;
             loc.type = cudaMemLocationTypeHost;
             loc.id = 0;
+#if CUDART_VERSION >= 13000
+            cudaMemAdvise(req.ptr, req.size, cudaMemAdviseUnsetPreferredLocation, loc);
+#else
             cudaMemAdvise_v2(req.ptr, req.size, cudaMemAdviseUnsetPreferredLocation, loc);
+#endif
       //cudaMemAdvise_v2(req.ptr, req.size, cudaMemAdviseSetPreferredLocation, loc);
       //err = cudaMemPrefetchAsync( req.ptr, req.size, cudaCpuDeviceId, NULL );
           } else
@@ -2259,7 +2267,9 @@ KAAPI_PLUGIN_ENTRYPOINT(device_init)(kaapi_device_t* dev)
   device->prop.pciBusID = prop.pciBusID;
   device->prop.pciDeviceID = prop.pciDeviceID;
 #ifndef __HIP_PLATFORM_AMD__
+#if CUDART_VERSION < 13000
   device->prop.overlap = prop.deviceOverlap;
+#endif
   device->prop.async_engines = prop.asyncEngineCount;
   device->prop.map = prop.canMapHostMemory;
   device->prop.integrated = prop.integrated;
