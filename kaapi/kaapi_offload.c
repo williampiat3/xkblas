@@ -203,8 +203,10 @@ static int kaapi_offload_load_plugin(
   return get_XY_driver( driver );
   
 out:
-  if(err != NULL){
-    fprintf(stderr, "**** Error loading offload plugin '%s', "
+  if(err != NULL)
+  {
+    if (kaapi_default_param.verbose>0)
+      fprintf(stderr, "**** Error loading offload plugin '%s', "
             "file: '%s', line: %d, error='%s'\n", plugin_name,
             __FILE__, __LINE__, err);
     if(driver->handle != NULL)
