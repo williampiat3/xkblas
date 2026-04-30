@@ -2552,6 +2552,20 @@ KAAPI_PLUGIN_ENTRYPOINT(free_unified)( void* ptr )
 }
 #endif //defined(KAAPI_UNIFIED)
 
+KAAPI_CLASS_ENTRYPOINT int
+KAAPI_PLUGIN_ENTRYPOINT(hostalloc)(void**ptr,size_t size)
+{
+  if (hipSuccess== hipHostAlloc(ptr, size, hipHostAllocPortable)) return 0;
+  return EINVAL;
+}
+
+KAAPI_CLASS_ENTRYPOINT int
+KAAPI_PLUGIN_ENTRYPOINT(freehost)(void*ptr)
+{
+  if (hipSuccess== hipFreeHost(ptr)) return 0;
+  return EINVAL;
+}
+
 
 /*
 */
@@ -2587,7 +2601,6 @@ KAAPI_PLUGIN_ENTRYPOINT(get_gpublas_handle)(kaapi_device_t* dev)
 }
 
 
-#if KAAPI_USE_DYNLOADER==0
   /* */
 #define EP(func)                                                     \
     driver->f_##func = KAAPI_PLUGIN_ENTRYPOINT(func)
@@ -2632,6 +2645,15 @@ int KAAPI_PLUGIN_ENTRYPOINT(get_hip_driver)(kaapi_driver_t* driver)
   EP (malloc_unified);
   EP (free_unified);
 #endif //defined(KAAPI_UNIFIED)
+  EP (hostalloc);
+  EP (freehost);
+#if defined(KAAPI_DIRECT_MEMORY_MANAGEMENT)
+  EP (memset);
+  EP (memcpy);
+  EP (advise_gpu);
+  EP (advise_cpu);
+  EP (host_register_direct);
+  EP (host_unregister_direct);
+#endif
   retrun 0;
 }
-#endif

@@ -175,10 +175,14 @@ static int kaapi_offload_load_plugin(
 #if defined(KAAPI_UNIFIED)
   DLSYM (malloc_unified);
   DLSYM (free_unified);
-#if defined(KAAPI_DIRECT_MEMORY_MANAGEMENT)
-  DLSYM (advise_gpu);
-  DLSYM (advise_cpu);
 #endif
+#if defined(KAAPI_DIRECT_MEMORY_MANAGEMENT)
+  DLSYM(memset);
+  DLSYM(memcpy);
+  DLSYM(advise_gpu);
+  DLSYM(advise_cpu);
+  DLSYM(host_register_direct);
+  DLSYM(host_unregister_direct);
 #endif
 -----------------------
 #endif

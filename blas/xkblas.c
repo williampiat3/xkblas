@@ -631,35 +631,39 @@ void* xkblas_malloc( size_t size )
   }
 #endif
 #if KAAPI_USE_HIP
-  void* ptr = 0;
-  kaapi_assert_m(hipSuccess== hipHostMalloc(&ptr, size, hipHostMallocPortable),"hipHostAlloc failed");
-  return ptr;
-#elif KAAPI_USE_CUDA  
-  void* ptr = 0;
-  kaapi_assert_m(cudaSuccess== cudaHostAlloc(&ptr, size, cudaHostAllocPortable),"cudaHostAlloc failed");
-  return ptr;
+	kaapi_driver_t* driver = kaapi_offload_driver_bytype( KAAPI_PROC_TYPE_HIP );
+#elif KAAPI_USE_CUDA
+	kaapi_driver_t* driver = kaapi_offload_driver_bytype( KAAPI_PROC_TYPE_CUDA );
 #else
   return malloc(size);
 #endif
+  void* ptr = 0;
+  int err = driver->f_hostalloc(&ptr, size);
+  if (err !=0) return 0;
+  return ptr;
 }
 
 /*
  */
-void xkblas_free( void* ptr, size_t sz )
+int xkblas_free( void* ptr, size_t sz )
 {
 #if defined(KAAPI_UNIFIED)
   if (kaapi_default_param.use_unified)
   {
     kaapi_assert_m(0== xkblas_free_unified(ptr),"call to xkblas_free_unified");
-    return;
+    return EINVAL;
   }
 #endif
-#if KAAPI_USE_CUDA || KAAPI_USE_HIP
-  //kaapi_assert_m(CUDA_SUCCESS==  cuMemFreeHost(ptr),"cuMemFreeHost failed");
-  kaapi_assert_m(cudaSuccess== cudaFreeHost(ptr),"cudaFreeHost failed");
+#if KAAPI_USE_HIP
+	kaapi_driver_t* driver = kaapi_offload_driver_bytype( KAAPI_PROC_TYPE_HIP );
+#elif KAAPI_USE_CUDA
+	kaapi_driver_t* driver = kaapi_offload_driver_bytype( KAAPI_PROC_TYPE_CUDA );
 #else
   free(ptr);
+  return 0;
 #endif
+  int err = driver->f_freehost(ptr);
+  return err;
 }
 
 
@@ -3130,7 +3134,7 @@ void xkblas_register_work_buffer( void* ptr, size_t size )
 	printf("set gpu work %ld\n", size);
 	driver->f_advise_gpu( ptr, size);
 	printf("advise ok\n");
-	
+
 	struct memory_buffer_args *bargs = (struct memory_buffer_args*) malloc(sizeof(struct memory_buffer_args));
 	bargs->pos =  ptr;
 	bargs->size = size;

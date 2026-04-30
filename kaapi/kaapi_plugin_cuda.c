@@ -2499,6 +2499,20 @@ KAAPI_PLUGIN_ENTRYPOINT(free_unified)( void* ptr )
 }
 #endif //defined(KAAPI_UNIFIED)
 
+KAAPI_CLASS_ENTRYPOINT int
+KAAPI_PLUGIN_ENTRYPOINT(hostalloc)(void**ptr,size_t size)
+{
+  if (cudaSuccess== cudaHostAlloc(ptr, size, cudaHostAllocPortable)) return 0;
+  return EINVAL;
+}
+
+KAAPI_CLASS_ENTRYPOINT int
+KAAPI_PLUGIN_ENTRYPOINT(freehost)(void*ptr)
+{
+  if (cudaSuccess== cudaFreeHost(ptr)) return 0;
+  return EINVAL;
+}
+
 /*
 */
 KAAPI_CLASS_ENTRYPOINT int 
@@ -2706,11 +2720,16 @@ int KAAPI_PLUGIN_ENTRYPOINT(get_cuda_driver)(kaapi_driver_t* driver)
 #if defined(KAAPI_UNIFIED)
   EP (malloc_unified);
   EP (free_unified);
+#endif //defined(KAAPI_UNIFIED)
+  EP (hostalloc);
+  EP (freehost);
 #if defined(KAAPI_DIRECT_MEMORY_MANAGEMENT)
+  EP (memset);
+  EP (memcpy);
   EP (advise_gpu);
   EP (advise_cpu);
+  EP (host_register_direct);
+  EP (host_unregister_direct);
 #endif
-#endif //defined(KAAPI_UNIFIED)
   return 0;
 }
-#endif

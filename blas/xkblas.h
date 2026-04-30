@@ -318,8 +318,9 @@ extern size_t xkblas_auto_tilesize(
 extern void* xkblas_malloc( size_t sz );
 
 /* Free a Host registered bloc allocated by xkblas_malloc.
+ * Return 0 if case of success, else return an error code
  */
-extern void xkblas_free( void* ptr, size_t sz );
+extern int xkblas_free( void* ptr, size_t sz );
 
 /* Non blocking call host registration of the memory block (ptr, sz).
    Returns an handle that could be employed for wait or testing

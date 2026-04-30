@@ -282,6 +282,9 @@ typedef struct kaapi_driver {
 		void (*f_free_unified)(void*);
 #endif //defined(KAAPI_UNIFIED)
 
+    int (*f_hostalloc)(void**,size_t);
+    int (*f_freehost)(void*);
+
 #if defined(KAAPI_DIRECT_MEMORY_MANAGEMENT)
     /* direct access to some specific functions */
     void (*f_memset)(void*,int,size_t);
@@ -291,10 +294,13 @@ typedef struct kaapi_driver {
     void (*f_host_register_direct)(void*,size_t);
     void (*f_host_unregister_direct)(void*);
 #endif
+#if 0
+// TODO clean this, temporary
 		void (*f_sniv12_sync)(int,int,int,int*,float*,int,float*,int,int);
 		void (*f_dniv12_sync)(int,int,int,int*,double*,int,double*,int,int);
 		void (*f_cniv12_sync)(int,int,int,int*,Complex32_t*,int,Complex32_t*,int,int);
 		void (*f_zniv12_sync)(int,int,int,int*,Complex64_t*,int,Complex64_t*,int,int);
+#endif
 
     /* linked list of all drivers */
     struct kaapi_driver* next;
