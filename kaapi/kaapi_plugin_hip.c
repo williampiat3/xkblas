@@ -106,11 +106,7 @@ static __thread int thread_type = 0;
 #define _PLUGIN_NAME   "hip"
 #define _PLUGIN_DEBUG   0
 
-#if KAAPI_USE_DYNLOADER
-#  define KAAPI_CLASS_ENTRYPOINT
-#else
 #  define KAAPI_CLASS_ENTRYPOINT static
-#endif
 
 #include "kaapi_plugin.h"
 

@@ -97,7 +97,6 @@ kaapi_device_t* kaapi_offload_self_device(void)
 }
 
 
-#if KAAPI_USE_DYNLOADER
 static bool kaapi_offload_check_plugin_name(char* fname)
 {
   const char *prefix = "libkaapi_plugin_";
@@ -116,9 +115,9 @@ static bool kaapi_offload_check_plugin_name(char* fname)
   return true;
 }
 
-/* based on GCC GOMP implementation (target.c) 
+/* 
 */
-static bool kaapi_offload_load_plugin(
+static int kaapi_offload_load_plugin(
     kaapi_driver_t* const driver,
     const char* plugin_name
 )
@@ -132,6 +131,9 @@ static bool kaapi_offload_load_plugin(
     err = dlerror();
     goto out;
   }
+
+#if 0
+-----------------------
   /* */
 #define DLSYM(func)                                                     \
   do                                                                    \
@@ -153,11 +155,13 @@ static bool kaapi_offload_load_plugin(
   DLSYM (get_type);
   DLSYM (get_number);
   DLSYM (get_ndevices);
+  DLSYM (get_devices_info);
   DLSYM (init);
   DLSYM (finalize);
   DLSYM (host_register);
   DLSYM (host_register_testwait);
   DLSYM (host_unregister);
+  
   DLSYM (device_set_cpuset);
   DLSYM (device_create);
   DLSYM (device_destroy);
@@ -168,7 +172,32 @@ static bool kaapi_offload_load_plugin(
   DLSYM (device_attach);
   DLSYM (device_detach);
   DLSYM (get_gpublas_handle);
+#if defined(KAAPI_UNIFIED)
+  DLSYM (malloc_unified);
+  DLSYM (free_unified);
+#if defined(KAAPI_DIRECT_MEMORY_MANAGEMENT)
+  DLSYM (advise_gpu);
+  DLSYM (advise_cpu);
+#endif
+#endif
+-----------------------
+#endif
 
+#define SSTR(x) #x
+
+  char* get_driver_name = 0;
+  if (plugin_name == "libkaapi_plugin_cuda.so")
+    get_driver_name = "KAAPI_PLUGIN_get_cuda_driver"; //SSTR(KAAPI_PLUGIN_ENTRYPOINT_NAME(get_cuda_driver));
+  if (plugin_name == "libkaapi_plugin_hip.so")
+    get_driver_name = "KAAPI_PLUGIN_get_hip_driver"; //SSTR(KAAPI_PLUGIN_ENTRYPOINT_NAME(get_hip_driver));
+  if (get_driver_name == 0) return EINVAL;
+  
+  int (*get_XY_driver)(kaapi_driver_t* driver) = (int (*)(kaapi_driver_t* driver))dlsym (driver->handle, get_driver_name);
+  if (get_XY_driver ==0)
+  { err = dlerror(); goto out;}
+  
+  return get_XY_driver( driver );
+  
 out:
   if(err != NULL){
     fprintf(stderr, "**** Error loading offload plugin '%s', "
@@ -176,6 +205,7 @@ out:
             __FILE__, __LINE__, err);
     if(driver->handle != NULL)
       dlclose(driver->handle);
+    return ENOTSUP;
   }
 #if _OFFLOAD_DEBUG
   else {
@@ -184,16 +214,18 @@ out:
   }
 #endif
 KAAPI_OFFLOAD_TRACE_OUT
-  return err == NULL;
+  return 0;
 }
 #undef DLSYM
 #undef DLSYM_OPT
-#endif
 
 
 /*
 */
-void _kaapi_offload_config_data_field_device(kaapi_driver_t* driver, kaapi_device_t* device)
+void _kaapi_offload_config_data_field_device(
+  kaapi_driver_t* driver,
+  kaapi_device_t* device
+)
 {
   device->state  = KAAPI_DEVICE_STATE_CREATE;
   device->driver = driver;
@@ -375,110 +407,25 @@ kaapi_offload_plugin_filter(kaapi_driver_t* driver, char *const plugin_filter)
 
 
 
-#if KAAPI_USE_DYNLOADER
 /* Find available plugins and dynamically load them.
    Return error if any else return 0.
+
+   The dynamically load pluging are driven by two environment variables:
+   - KAAPI_DEVICE_TYPE: which a filter type of the plugins to load. It is a  list of cuda, hip, all + next incomming driver for other kind of accelerator.
+
+  If KAAPI_DEVICE_TYPE is empty then the runtime try to load all
+  compiled plugins. The behavior is similar if KAAPI_DEVICE_TYPE==all.
+  Else KAAPI_DEVICE_TYPE is a list of short plugin name
+  to load (cuda, hip).
 */
 static int
 kaapi_offload_find_plugins(void)
 {
   int err = 0;
   KAAPI_OFFLOAD_INIT_TRACE_IN
-  char* plugin_path = getenv("KAAPI_PLUGIN_PATH"); // Path to compiled plugins
-  char* env_plugin_filter = getenv("KAAPI_DEVICE_TYPE"); // device type: cuda, host, etc
-  char plugin_filter[128];
-  if (env_plugin_filter !=0)
-    snprintf(plugin_filter, 128, "%s", env_plugin_filter);
-  else
-    plugin_filter[0] = 0;
-
-  DIR* dir = NULL;
-  struct dirent *ent;
-  char plugin_name[PATH_MAX];
-
-  if (plugin_path == 0)
-    plugin_path = KAAPI_PREFIX "/lib";
-
-  if (plugin_path == NULL)
-  {
-#if _OFFLOAD_DEBUG
-    fprintf(stdout, "%s: empty KAAPI_PLUGIN_PATH\n", __FUNCTION__ );
-    fflush(stdout);
-#endif
-    goto return_label;
-  }
-
-  /* */
-  dir = opendir(plugin_path);
-  if(dir == NULL)
-  {
-#if _OFFLOAD_DEBUG
-    fprintf(stdout, "%s: directory %s does not exist\n", __FUNCTION__, plugin_path);
-    fflush(stdout);
-#endif
-    goto return_label;
-  }
-
-#if _OFFLOAD_DEBUG
-  fprintf(stdout, "%s: reading directory %s\n", __FUNCTION__, plugin_path);
-  fflush(stdout);
-#endif
-
-  while ((ent = readdir(dir)) != NULL)
-  {
-    if(!kaapi_offload_check_plugin_name(ent->d_name))
-      continue;
-    if(strlen(plugin_path) + 1 + strlen(ent->d_name) >= PATH_MAX)
-      continue;
-
-    strcpy(plugin_name, plugin_path);
-    strcat(plugin_name, "/");
-    strcat(plugin_name, ent->d_name);
-
-#if _OFFLOAD_DEBUG
-    fprintf(stdout, "%s: found %s\n", __FUNCTION__, plugin_name);
-    fflush(stdout);
-#endif
-    kaapi_driver_t* current = malloc(sizeof(kaapi_driver_t));
-    if (!kaapi_offload_load_plugin(current, plugin_name))
-    {
-      free(current);
-      continue;
-    }  
-
-    /* Can I load this device ? */
-    if (kaapi_offload_plugin_filter(current, plugin_filter))
-    {
-      kaapi_offload_config_devices(current);
-#if _OFFLOAD_DEBUG
-      fprintf(stdout, "%s: plugin %s configured\n", __FUNCTION__, plugin_name);
-      fflush(stdout);
-#endif
-      current->next = kaapi_list_drivers;
-      kaapi_list_drivers = current;
-      unsigned int type = current->f_get_type();
-      kaapi_assert( type < KAAPI_PROC_TYPE_MAX );
-      kaapi_drivers_bytype[type] = current;
-    }
-    else {
-      free(current);
-    }
-  }
-
-  closedir(dir);
-return_label:
-  KAAPI_OFFLOAD_INIT_TRACE_OUT
-  return err;
-}
-
-#else // no KAAPI_USE_DYNLOADER
-
-static int
-kaapi_offload_find_plugins(void)
-{
-  int err = 0;
-  KAAPI_OFFLOAD_INIT_TRACE_IN
   kaapi_driver_t* current;
+  
+  memset(kaapi_drivers_bytype, 0, sizeof(kaapi_drivers_bytype) );
 
 #if KAAPI_USE_HOST_PLUGIN
 { /* should never return error */
@@ -500,7 +447,6 @@ kaapi_offload_find_plugins(void)
   kaapi_assert( type < KAAPI_PROC_TYPE_MAX );
   kaapi_drivers_bytype[type] = current;
   KAAPI_OFFLOAD_INIT_TRACE_MSG("Driver 'host' loaded @:%x\n",current);
-  //kaapi_offload_config_devices(current);
 }
 #endif
 #if KAAPI_USE_CUDA
@@ -508,45 +454,53 @@ kaapi_offload_find_plugins(void)
   current = malloc(sizeof(kaapi_driver_t));
   memset(current, 0, sizeof(*current));
   /* export symbol */
+#if KAAPI_USE_DYNLOADER
+  err = kaapi_offload_load_plugin( current, "libkaapi_plugin_cuda.so" );
+#else
   extern int KAAPI_PLUGIN_ENTRYPOINT(get_cuda_driver)(kaapi_driver_t* driver);
   err = KAAPI_PLUGIN_ENTRYPOINT(get_cuda_driver)(current);
-  if (err !=0) {
-    free(current);
-    return err;
+#endif
+  if (err ==0)
+  {
+    current->name = "CUDA";
+    current->handle = 0;
+    KAAPI_ATOMIC_WRITE(&current->ndevices, 0);
+    KAAPI_ATOMIC_WRITE(&current->ndevices_commit, 0);
+    current->next = kaapi_list_drivers;
+    kaapi_list_drivers = current;
+    unsigned int type = current->f_get_type();
+    kaapi_assert( type < KAAPI_PROC_TYPE_MAX );
+    kaapi_drivers_bytype[type] = current;
+    KAAPI_OFFLOAD_INIT_TRACE_MSG("Driver 'CUDA' loaded @:%x\n",current);
   }
-  current->name = "CUDA";
-  current->handle = 0;
-  KAAPI_ATOMIC_WRITE(&current->ndevices, 0);
-  KAAPI_ATOMIC_WRITE(&current->ndevices_commit, 0);
-  current->next = kaapi_list_drivers;
-  kaapi_list_drivers = current;
-  unsigned int type = current->f_get_type();
-  kaapi_assert( type < KAAPI_PROC_TYPE_MAX );
-  kaapi_drivers_bytype[type] = current;
-  //kaapi_offload_config_devices(current);
-  KAAPI_OFFLOAD_INIT_TRACE_MSG("Driver 'CUDA' loaded @:%x\n",current);
+  else
+    free(current);
 }
 #elif KAAPI_USE_HIP
 {
   current = malloc(sizeof(kaapi_driver_t));
   memset(current, 0, sizeof(*current));
+#if KAAPI_USE_DYNLOADER
+  err = kaapi_offload_load_plugin( current, "libkaapi_plugin_hip.so" );
+#else
   extern int KAAPI_PLUGIN_ENTRYPOINT(get_hip_driver)(kaapi_driver_t* driver);
   err = KAAPI_PLUGIN_ENTRYPOINT(get_hip_driver)(current);
-  if (err !=0) {
-    free(current);
-    return err;
+#endif
+  if (err ==0)
+  {
+    current->name = "HIP";
+    current->handle = 0;
+    KAAPI_ATOMIC_WRITE(&current->ndevices, 0);
+    KAAPI_ATOMIC_WRITE(&current->ndevices_commit, 0);
+    current->next = kaapi_list_drivers;
+    kaapi_list_drivers = current;
+    unsigned int type = current->f_get_type();
+    kaapi_assert( type < KAAPI_PROC_TYPE_MAX );
+    kaapi_drivers_bytype[type] = current;
+    KAAPI_OFFLOAD_INIT_TRACE_MSG("Driver 'HIP' loaded @:%x\n",current);
   }
-  current->name = "HIP";
-  current->handle = 0;
-  KAAPI_ATOMIC_WRITE(&current->ndevices, 0);
-  KAAPI_ATOMIC_WRITE(&current->ndevices_commit, 0);
-  current->next = kaapi_list_drivers;
-  kaapi_list_drivers = current;
-  unsigned int type = current->f_get_type();
-  kaapi_assert( type < KAAPI_PROC_TYPE_MAX );
-  kaapi_drivers_bytype[type] = current;
-  //kaapi_offload_config_devices(current);
-  KAAPI_OFFLOAD_INIT_TRACE_MSG("Driver 'HIP' loaded @:%x\n",current);
+  else
+    free(current);
 }
 #endif
 
@@ -554,7 +508,6 @@ kaapi_offload_find_plugins(void)
   return err;
 }
 
-#endif
 
 
 /*

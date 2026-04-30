@@ -46,11 +46,7 @@
 #define _PLUGIN_NAME   "host"
 #define _PLUGIN_DEBUG   0
 
-#if KAAPI_USE_DYNLOADER
-#  define KAAPI_CLASS_ENTRYPOINT extern 
-#else
-#  define KAAPI_CLASS_ENTRYPOINT static
-#endif
+#define KAAPI_CLASS_ENTRYPOINT static
 #include "kaapi_plugin.h"
 
 typedef struct kaapi_device_host {
@@ -659,7 +655,6 @@ KAAPI_CLASS_ENTRYPOINT void* KAAPI_PLUGIN_ENTRYPOINT(get_gpublas_handle)(kaapi_d
 }
 
 
-#if KAAPI_USE_DYNLOADER==0
   /* */
 #define EP(func)  driver->f_##func = KAAPI_PLUGIN_ENTRYPOINT(func)
 
@@ -690,4 +685,3 @@ int KAAPI_PLUGIN_ENTRYPOINT(get_host_driver)(kaapi_driver_t* driver)
   EP (get_gpublas_handle);
   return 0;
 }
-#endif

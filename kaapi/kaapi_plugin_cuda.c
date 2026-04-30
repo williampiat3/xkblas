@@ -106,11 +106,7 @@ static __thread int thread_type = 0;
 #define _PLUGIN_NAME   "cuda"
 #define _PLUGIN_DEBUG   0
 
-#if KAAPI_USE_DYNLOADER
-#  define KAAPI_CLASS_ENTRYPOINT
-#else
-#  define KAAPI_CLASS_ENTRYPOINT static
-#endif
+#define KAAPI_CLASS_ENTRYPOINT static
 
 #include "kaapi_plugin.h"
 
@@ -2656,7 +2652,6 @@ KAAPI_PLUGIN_ENTRYPOINT(zniv12_sync)( int nrows, int nass1, int nelim,
 }
 #endif
 
-#if KAAPI_USE_DYNLOADER==0
   /* */
 #define EP(func)                                                     \
     driver->f_##func = KAAPI_PLUGIN_ENTRYPOINT(func)

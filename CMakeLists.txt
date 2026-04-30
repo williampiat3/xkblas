@@ -43,6 +43,12 @@ option(XKBLAS_BUILD_COPYSCALE "Build the copyscale function" OFF)
 option(ENABLE_KAAPI_UNIFIED "Enable KAAPI_UNIFIED_MACRO" ON)
 option(ENABLE_KAAPI_NVTX "Enable NVTX profiling for the CPU threads" OFF)
 
+option(KAAPI_USE_DYNLOADER "Use dynamic loader" OFF)
+
+#--
+if (KAAPI_USE_DYNLOADER)
+  add_compile_options("-DKAAPI_USE_DYNLOADER=1")
+endif()
 
 #--
 if (KAAPI_USE_HIP AND KAAPI_USE_CUDA_RT)
